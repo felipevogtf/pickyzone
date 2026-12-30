@@ -17,7 +17,7 @@ It stays in the tray. Running it again while it is open opens the selector.
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Open the zone selector, or close it. Sharing goes on meanwhile |
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | Pause or go on. While paused, the others see the last picture |
 
-Another app may have those keys: the icon's menu offers <kbd>Ctrl</kbd> + <kbd>Alt</kbd> and <kbd>Alt</kbd> + <kbd>Shift</kbd> instead, for both shortcuts. What is already being shared keeps the pause shortcut it started with.
+Both shortcuts can be changed. What is already being shared keeps the pause shortcut it started with.
 
 In the selector:
 
@@ -42,13 +42,12 @@ A click opens the selector. A right click (or the menu key) opens the menu:
 | Entry | Action |
 |---|---|
 | Choose zone | The same as the shortcut |
-| Shortcut | Win+Shift (default), Ctrl+Alt or Alt+Shift |
 | Start with Windows | Off by default |
 | Exit | Stops sharing and closes the program |
 
 ## Settings
 
-In the registry, under `HKCU\Software\PickyZone`: the shortcut, the last region and the bounds of its monitor, and whether the welcome and the hint were shown. A missing or invalid value means the default; delete the key to start over. The selector highlights the last region when the monitor has the same bounds.
+In the registry, under `HKCU\Software\PickyZone`: the two shortcuts, the language (the one of Windows by default), the last region and the bounds of its monitor, and whether the welcome and the hint were shown. A missing or invalid value means the default; delete the key to start over. The selector highlights the last region when the monitor has the same bounds.
 
 Starting with Windows is the value `PickyZone` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 

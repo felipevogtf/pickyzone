@@ -1,6 +1,10 @@
 //! Every string the user sees, in Spanish and in English.
 
+use std::sync::{Mutex, PoisonError};
+
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
+
+use crate::settings::{self, Language};
 
 pub struct Text {
     /// The title of the window people pick in their call.
@@ -17,7 +21,6 @@ pub struct Text {
     pub stop: &'static str,
     pub share_hint: &'static str,
     pub choose_zone: &'static str,
-    pub shortcut: &'static str,
     pub start_with_windows: &'static str,
     pub exit: &'static str,
     /// In these, `{keys}` is a shortcut.
@@ -44,12 +47,10 @@ const SPANISH: Text = Text {
     stop: "Dejar de compartir",
     share_hint: "En tu llamada, comparte la ventana «Zona compartida»",
     choose_zone: "Elegir zona",
-    shortcut: "Atajo",
     start_with_windows: "Iniciar con Windows",
     exit: "Salir",
     welcome: "PickyZone está en la bandeja. Presiona {keys} para elegir una zona.",
-    shortcut_taken:
-        "Otra app usa {keys}. Puedes elegir otro atajo en el menú del icono de PickyZone.",
+    shortcut_taken: "Otra app usa {keys}. Puedes elegir otro atajo en los ajustes de PickyZone.",
     shortcut_kept: "Otra app usa {keys}. Sigue funcionando {old}.",
     share_failed: "No se pudo compartir la zona.",
     pause_taken: "Otra app usa {keys}. Para pausar, usa el botón junto a la zona.",
@@ -70,11 +71,11 @@ const ENGLISH: Text = Text {
     stop: "Stop sharing",
     share_hint: "In your call, share the window “Shared zone”",
     choose_zone: "Choose zone",
-    shortcut: "Shortcut",
     start_with_windows: "Start with Windows",
     exit: "Exit",
     welcome: "PickyZone is in the tray. Press {keys} to choose a zone.",
-    shortcut_taken: "Another app uses {keys}. You can choose another shortcut in the menu of the PickyZone icon.",
+    shortcut_taken:
+        "Another app uses {keys}. You can choose another shortcut in the settings of PickyZone.",
     shortcut_kept: "Another app uses {keys}. {old} goes on working.",
     share_failed: "Could not share the zone.",
     pause_taken: "Another app uses {keys}. To pause, use the button next to the zone.",
@@ -82,11 +83,35 @@ const ENGLISH: Text = Text {
     monitor_changed: "Sharing stopped because the monitor changed.",
 };
 
+/// The language of the settings, read once.
+static CHOSEN: Mutex<Option<Language>> = Mutex::new(None);
+
 pub fn strings() -> &'static Text {
+    let chosen = *CHOSEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(settings::language);
+    in_language(chosen)
+}
+
+/// Makes the next `strings` read the settings again.
+pub fn reload() {
+    *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+fn in_language(chosen: Language) -> &'static Text {
     // The low ten bits say the language, without the country.
     const PRIMARY_LANGUAGE: u16 = 0x3ff;
     const LANG_SPANISH: u16 = 0x0a;
-    if unsafe { GetUserDefaultUILanguage() } & PRIMARY_LANGUAGE == LANG_SPANISH {
+    let spanish = match chosen {
+        Language::Spanish => true,
+        Language::English => false,
+        Language::Automatic => {
+            let windows = unsafe { GetUserDefaultUILanguage() };
+            windows & PRIMARY_LANGUAGE == LANG_SPANISH
+        }
+    };
+    if spanish {
         &SPANISH
     } else {
         &ENGLISH
@@ -96,6 +121,12 @@ pub fn strings() -> &'static Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_language_wins_over_the_one_of_windows() {
+        assert_eq!(in_language(Language::Spanish).exit, SPANISH.exit);
+        assert_eq!(in_language(Language::English).exit, ENGLISH.exit);
+    }
 
     #[test]
     fn the_hint_names_the_window_as_it_is_called() {

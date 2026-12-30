@@ -9,10 +9,10 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW, NOTIFYICONDATAW_0, NOTIFYICON_VERSION_4, NOTIFY_ICON_DATA_FLAGS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, DestroyMenu, GetSystemMetrics, LoadImageW,
-    PostMessageW, SetForegroundWindow, TrackPopupMenuEx, HICON, HMENU, IMAGE_ICON, LR_SHARED,
-    MF_BYCOMMAND, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, SM_CXSMICON, SM_CYSMICON,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetSystemMetrics, LoadImageW, PostMessageW,
+    SetForegroundWindow, TrackPopupMenuEx, HICON, HMENU, IMAGE_ICON, LR_SHARED, MF_CHECKED,
+    MF_SEPARATOR, MF_STRING, SM_CXSMICON, SM_CYSMICON, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_NULL,
 };
 
 use crate::mirror::ICON_RESOURCE;
@@ -28,8 +28,6 @@ const ID: u32 = 1;
 const CHOOSE_ZONE: usize = 1;
 const TOGGLE_AUTOSTART: usize = 2;
 const EXIT: usize = 3;
-/// And the two after it, in the order of `Shortcut::ALL`.
-const FIRST_SHORTCUT: usize = 10;
 
 pub enum Event {
     Click,
@@ -38,7 +36,6 @@ pub enum Event {
 
 pub enum Command {
     ChooseZone,
-    Use(Shortcut),
     ToggleAutostart,
     Exit,
 }
@@ -139,34 +136,18 @@ pub fn menu(window: HWND, at: POINT, shortcut: Shortcut, autostart: bool) -> Opt
         CHOOSE_ZONE => Some(Command::ChooseZone),
         TOGGLE_AUTOSTART => Some(Command::ToggleAutostart),
         EXIT => Some(Command::Exit),
-        _ => Shortcut::ALL
-            .get(chosen.checked_sub(FIRST_SHORTCUT)?)
-            .map(|&shortcut| Command::Use(shortcut)),
+        _ => None,
     }
 }
 
 fn build(shortcut: Shortcut, autostart: bool) -> Result<HMENU> {
     let strings = text::strings();
     unsafe {
-        let shortcuts = CreatePopupMenu()?;
-        for (index, option) in Shortcut::ALL.into_iter().enumerate() {
-            let name = HSTRING::from(option.name());
-            AppendMenuW(shortcuts, MF_STRING, FIRST_SHORTCUT + index, &name)?;
-        }
-        CheckMenuRadioItem(
-            shortcuts,
-            FIRST_SHORTCUT as u32,
-            (FIRST_SHORTCUT + Shortcut::ALL.len() - 1) as u32,
-            (FIRST_SHORTCUT + shortcut as usize) as u32,
-            MF_BYCOMMAND.0,
-        )?;
-
         let menu = CreatePopupMenu()?;
-        // What goes after the tab is shown at the right, as the keys that do the same.
-        let choose = format!("{}\t{}", strings.choose_zone, shortcut.zone_keys());
+        // What goes after the tab is shown at the right, as the keys that do the same. A key may be `&`.
+        let keys = shortcut.name().replace('&', "&&");
+        let choose = format!("{}\t{keys}", strings.choose_zone);
         AppendMenuW(menu, MF_STRING, CHOOSE_ZONE, &HSTRING::from(choose))?;
-        let name = HSTRING::from(strings.shortcut);
-        AppendMenuW(menu, MF_POPUP, shortcuts.0 as usize, &name)?;
         let checked = if autostart { MF_CHECKED } else { MF_STRING };
         let name = HSTRING::from(strings.start_with_windows);
         AppendMenuW(menu, checked, TOGGLE_AUTOSTART, &name)?;

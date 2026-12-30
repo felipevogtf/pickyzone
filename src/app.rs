@@ -32,6 +32,8 @@ pub const SHARE_FAILED: u32 = WM_APP + 3;
 pub const PAUSE_TAKEN: u32 = WM_APP + 4;
 pub const ROTATED: u32 = WM_APP + 5;
 pub const MONITOR_CHANGED: u32 = WM_APP + 6;
+/// The settings were saved and have to be read again.
+pub const SETTINGS_CHANGED: u32 = WM_APP + 7;
 
 const TRAY_TIMER: usize = 1;
 const TRAY_MILLISECONDS: u32 = 2000;
@@ -68,7 +70,7 @@ pub fn run() -> Result<()> {
             window,
             tray: Some(Tray::new(window)),
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
-            shortcut: settings::shortcut(),
+            shortcut: settings::zone_shortcut(),
             registered: false,
             menu_at: None,
             clicked: None,
@@ -93,10 +95,15 @@ pub fn report(problem: u32) {
     window::post_to(CLASS, problem);
 }
 
+/// Tells the resident that the settings changed.
+pub fn settings_changed() {
+    window::post_to(CLASS, SETTINGS_CHANGED);
+}
+
 impl App {
     fn start(&mut self) {
         let strings = text::strings();
-        let keys = self.shortcut.zone_keys();
+        let keys = self.shortcut.name();
         self.registered = self.register(self.shortcut);
         if !self.registered {
             self.notify(&strings.shortcut_taken.replace("{keys}", &keys));
@@ -109,14 +116,19 @@ impl App {
     /// Each shortcut has an id of its own, so the new one can be taken before the old one is let go.
     fn register(&self, shortcut: Shortcut) -> bool {
         let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
-        unsafe { RegisterHotKey(Some(self.window), shortcut as i32, modifiers, b'Z'.into()) }
-            .map_err(|error| eprintln!("another app uses {}: {error}", shortcut.zone_keys()))
+        let key = shortcut.key().0.into();
+        unsafe { RegisterHotKey(Some(self.window), id(shortcut), modifiers, key) }
+            .map_err(|error| eprintln!("another app uses {}: {error}", shortcut.name()))
             .is_ok()
     }
 
+    fn read_settings(&mut self) {
+        text::reload();
+        self.change_shortcut(settings::zone_shortcut());
+    }
+
     fn change_shortcut(&mut self, shortcut: Shortcut) {
-        let same = shortcut == self.shortcut;
-        if same && self.registered {
+        if shortcut == self.shortcut && self.registered {
             return;
         }
         if !self.register(shortcut) {
@@ -128,20 +140,23 @@ impl App {
             };
             self.notify(
                 &message
-                    .replace("{keys}", &shortcut.zone_keys())
-                    .replace("{old}", &self.shortcut.zone_keys()),
+                    .replace("{keys}", &shortcut.name())
+                    .replace("{old}", &self.shortcut.name()),
             );
+            if self.registered {
+                settings::set_zone_shortcut(self.shortcut);
+            } else {
+                self.shortcut = shortcut;
+            }
             return;
         }
         if self.registered {
-            if let Err(error) = unsafe { UnregisterHotKey(Some(self.window), self.shortcut as i32) }
-            {
+            if let Err(error) = unsafe { UnregisterHotKey(Some(self.window), id(self.shortcut)) } {
                 eprintln!("could not release the old shortcut: {error}");
             }
         }
         self.shortcut = shortcut;
         self.registered = true;
-        settings::set_shortcut(shortcut);
     }
 
     fn notify(&self, message: &str) {
@@ -234,7 +249,6 @@ impl App {
     fn run_command(&mut self, command: tray::Command) {
         match command {
             tray::Command::ChooseZone => self.choose_zone(),
-            tray::Command::Use(shortcut) => self.change_shortcut(shortcut),
             tray::Command::ToggleAutostart => {
                 if let Err(error) = autostart::set(!autostart::is_enabled()) {
                     eprintln!("could not change whether it starts with Windows: {error}");
@@ -278,11 +292,12 @@ impl window::Handler for App {
             },
             SHARE_FAILED => self.notify(text::strings().share_failed),
             PAUSE_TAKEN => {
-                let keys = self.shortcut.pause_keys();
+                let keys = settings::pause_shortcut().name();
                 self.notify(&text::strings().pause_taken.replace("{keys}", &keys));
             }
             ROTATED => self.notify(text::strings().rotated),
             MONITOR_CHANGED => self.notify(text::strings().monitor_changed),
+            SETTINGS_CHANGED => self.read_settings(),
             WM_TIMER if wparam.0 == TRAY_TIMER => self.add_icon(),
             WM_TIMER if wparam.0 == SESSION_TIMER => self.wait_for_session(),
             WM_CLOSE => self.exit(),
@@ -295,6 +310,11 @@ impl window::Handler for App {
     fn deferred(&mut self) -> Option<Deferred<Self>> {
         self.menu_at.map(|_| show_menu as Deferred<Self>)
     }
+}
+
+/// For `RegisterHotKey`, at most `0xBFFF`: four bits of modifiers and eight of key.
+fn id(shortcut: Shortcut) -> i32 {
+    (shortcut.modifiers().0 << 8 | u32::from(shortcut.key().0)) as i32
 }
 
 fn open_session() -> std::io::Result<Child> {

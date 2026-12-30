@@ -90,12 +90,11 @@ pub fn run() -> Result<()> {
 
 /// Only while sharing, so other apps can use it the rest of the time. `None` if one of them has it.
 fn register_pause(window: HWND) -> Option<Shortcut> {
-    let shortcut = settings::shortcut();
+    let shortcut = settings::pause_shortcut();
     let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
-    if let Err(error) =
-        unsafe { RegisterHotKey(Some(window), PAUSE_SHORTCUT, modifiers, b'X'.into()) }
-    {
-        eprintln!("another app uses {}: {error}", shortcut.pause_keys());
+    let key = shortcut.key().0.into();
+    if let Err(error) = unsafe { RegisterHotKey(Some(window), PAUSE_SHORTCUT, modifiers, key) } {
+        eprintln!("another app uses {}: {error}", shortcut.name());
         app::report(app::PAUSE_TAKEN);
         return None;
     }

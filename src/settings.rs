@@ -6,14 +6,20 @@ use windows::Win32::System::Registry::{
     REG_ROUTINE_FLAGS, REG_VALUE_TYPE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    GetKeyNameTextW, MapVirtualKeyW, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC_EX, MOD_ALT, MOD_CONTROL,
+    MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_BROWSER_BACK, VK_CONTROL, VK_DELETE,
+    VK_DIVIDE, VK_DOWN, VK_END, VK_F1, VK_F24, VK_HOME, VK_INSERT, VK_LAUNCH_APP2, VK_LEFT,
+    VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK, VK_PAUSE, VK_PRIOR, VK_RIGHT, VK_RMENU,
+    VK_RWIN, VK_SHIFT, VK_SNAPSHOT, VK_UP,
 };
 
 use crate::instance_name;
 use crate::region::Region;
 
 const KEY: &str = "Software\\PickyZone";
-const SHORTCUT: &str = "Shortcut";
+const ZONE_SHORTCUT: &str = "ZoneShortcut";
+const PAUSE_SHORTCUT: &str = "PauseShortcut";
+const LANGUAGE: &str = "Language";
 const LAST_REGION: &str = "LastRegion";
 const HINT_SHOWN: &str = "HintShown";
 const WELCOME_SHOWN: &str = "WelcomeShown";
@@ -21,53 +27,164 @@ const WELCOME_SHOWN: &str = "WelcomeShown";
 /// The region and then the bounds of its monitor, as little-endian `i32`.
 const REGION_BYTES: usize = 32;
 
-/// The modifiers of both shortcuts: Z chooses the zone, X pauses.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Shortcut {
-    #[default]
-    WinShift,
-    CtrlAlt,
-    AltShift,
+/// A global shortcut that is safe to register: see `new`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcut {
+    modifiers: HOT_KEY_MODIFIERS,
+    key: VIRTUAL_KEY,
 }
 
 impl Shortcut {
-    pub const ALL: [Shortcut; 3] = [Shortcut::WinShift, Shortcut::CtrlAlt, Shortcut::AltShift];
+    pub const ZONE_DEFAULT: Shortcut = Shortcut::win_shift(b'Z');
+    pub const PAUSE_DEFAULT: Shortcut = Shortcut::win_shift(b'X');
+
+    const fn win_shift(key: u8) -> Self {
+        Self {
+            modifiers: HOT_KEY_MODIFIERS(MOD_WIN.0 | MOD_SHIFT.0),
+            key: VIRTUAL_KEY(key as u16),
+        }
+    }
+
+    /// `None` without Ctrl, Alt or Win (Shift alone would swallow typing), with other bits in `modifiers`, or
+    /// with a `key` that is a modifier, a mouse button or not a key.
+    pub fn new(modifiers: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) -> Option<Self> {
+        let strong = MOD_CONTROL.0 | MOD_ALT.0 | MOD_WIN.0;
+        let known = strong | MOD_SHIFT.0;
+        let is_modifier = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].contains(&key)
+            || (VK_LSHIFT.0..=VK_RMENU.0).contains(&key.0);
+        let valid = modifiers.0 & !known == 0
+            && modifiers.0 & strong != 0
+            && (VK_BACK.0..=0xFE).contains(&key.0)
+            && !is_modifier;
+        valid.then_some(Self { modifiers, key })
+    }
 
     pub fn modifiers(self) -> HOT_KEY_MODIFIERS {
-        match self {
-            Shortcut::WinShift => MOD_WIN | MOD_SHIFT,
-            Shortcut::CtrlAlt => MOD_CONTROL | MOD_ALT,
-            Shortcut::AltShift => MOD_ALT | MOD_SHIFT,
-        }
+        self.modifiers
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Shortcut::WinShift => "Win+Shift",
-            Shortcut::CtrlAlt => "Ctrl+Alt",
-            Shortcut::AltShift => "Alt+Shift",
-        }
+    pub fn key(self) -> VIRTUAL_KEY {
+        self.key
     }
 
-    pub fn zone_keys(self) -> String {
-        format!("{}+Z", self.name())
+    /// As it is shown, such as "Win+Shift+Z".
+    pub fn name(self) -> String {
+        let mut name: String = [
+            (MOD_WIN, "Win+"),
+            (MOD_CONTROL, "Ctrl+"),
+            (MOD_ALT, "Alt+"),
+            (MOD_SHIFT, "Shift+"),
+        ]
+        .into_iter()
+        .filter(|(modifier, _)| self.modifiers.0 & modifier.0 != 0)
+        .map(|(_, text)| text)
+        .collect();
+        name.push_str(&key_name(self.key));
+        name
     }
 
-    pub fn pause_keys(self) -> String {
-        format!("{}+X", self.name())
+    /// The modifiers in the high word, the key in the low one.
+    fn to_number(self) -> u32 {
+        self.modifiers.0 << 16 | u32::from(self.key.0)
     }
 
+    fn from_number(number: u32) -> Option<Self> {
+        Self::new(HOT_KEY_MODIFIERS(number >> 16), VIRTUAL_KEY(number as u16))
+    }
+}
+
+/// As the keyboard layout calls it.
+fn key_name(key: VIRTUAL_KEY) -> String {
+    let mapped = unsafe { MapVirtualKeyW(key.0.into(), MAPVK_VK_TO_VSC_EX) };
+    // Windows answers for these with the scan code of the number pad, or of another key.
+    let (scan, extended) = match key {
+        // The browser and media keys have no name, and their scan codes are those of letters.
+        _ if (VK_BROWSER_BACK.0..=VK_LAUNCH_APP2.0).contains(&key.0) => (0, false),
+        VK_PAUSE => (0x45, false),
+        VK_SNAPSHOT => (0x37, true),
+        VK_PRIOR | VK_NEXT | VK_END | VK_HOME | VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN
+        | VK_INSERT | VK_DELETE | VK_DIVIDE | VK_NUMLOCK | VK_APPS => (mapped & 0xff, true),
+        _ => (mapped & 0xff, mapped >> 8 == 0xe0),
+    };
+    let mut name = [0; 64];
+    let length = if scan == 0 {
+        0
+    } else {
+        let lparam = (scan << 16 | u32::from(extended) << 24) as i32;
+        unsafe { GetKeyNameTextW(lparam, &mut name) }
+    };
+    let name = String::from_utf16_lossy(&name[..length.max(0) as usize]);
+    match u8::try_from(key.0) {
+        _ if name.chars().count() == 1 => name.to_uppercase(),
+        _ if !name.is_empty() => name,
+        // Windows has no name for the ones past F12.
+        _ if (VK_F1.0..=VK_F24.0).contains(&key.0) => format!("F{}", key.0 - VK_F1.0 + 1),
+        Ok(letter) if letter.is_ascii_alphanumeric() => char::from(letter).to_string(),
+        _ => format!("0x{:02X}", key.0),
+    }
+}
+
+/// The one that opens the selector.
+pub fn zone_shortcut() -> Shortcut {
+    stored_zone(number(ZONE_SHORTCUT))
+}
+
+/// The one that pauses, never the same as `zone_shortcut`.
+pub fn pause_shortcut() -> Shortcut {
+    stored_pause(number(PAUSE_SHORTCUT), zone_shortcut())
+}
+
+pub fn set_zone_shortcut(shortcut: Shortcut) {
+    set_number(ZONE_SHORTCUT, shortcut.to_number());
+}
+
+pub fn set_pause_shortcut(shortcut: Shortcut) {
+    set_number(PAUSE_SHORTCUT, shortcut.to_number());
+}
+
+fn stored_zone(number: Option<u32>) -> Shortcut {
+    number
+        .and_then(Shortcut::from_number)
+        .unwrap_or(Shortcut::ZONE_DEFAULT)
+}
+
+fn stored_pause(number: Option<u32>, zone: Shortcut) -> Shortcut {
+    [
+        number.and_then(Shortcut::from_number),
+        Some(Shortcut::PAUSE_DEFAULT),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|&pause| pause != zone)
+    // The zone has the default of the pause, so the other one is free.
+    .unwrap_or(Shortcut::ZONE_DEFAULT)
+}
+
+/// What the program speaks. `Automatic` is the language of Windows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    Automatic,
+    Spanish,
+    English,
+}
+
+impl Language {
     fn from_number(number: u32) -> Self {
-        Self::ALL.get(number as usize).copied().unwrap_or_default()
+        match number {
+            1 => Language::Spanish,
+            2 => Language::English,
+            _ => Language::Automatic,
+        }
     }
 }
 
-pub fn shortcut() -> Shortcut {
-    Shortcut::from_number(number(SHORTCUT).unwrap_or_default())
+pub fn language() -> Language {
+    Language::from_number(number(LANGUAGE).unwrap_or_default())
 }
 
-pub fn set_shortcut(shortcut: Shortcut) {
-    set_number(SHORTCUT, shortcut as u32);
+pub fn set_language(language: Language) {
+    set_number(LANGUAGE, language as u32);
 }
 
 /// The last region chosen, if it was on a monitor with exactly these bounds.
@@ -206,6 +323,7 @@ pub(crate) fn delete(key: &HSTRING, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_F13;
 
     fn region(x: i32, y: i32, width: i32, height: i32) -> Region {
         Region {
@@ -269,12 +387,77 @@ mod tests {
         assert_eq!(decode_region(&[0xff; REGION_BYTES], MONITOR), None);
     }
 
+    fn shortcut(modifiers: u32, key: u16) -> Option<Shortcut> {
+        Shortcut::new(HOT_KEY_MODIFIERS(modifiers), VIRTUAL_KEY(key))
+    }
+
     #[test]
-    fn falls_back_to_win_shift_for_an_unknown_shortcut() {
-        for shortcut in Shortcut::ALL {
-            assert_eq!(Shortcut::from_number(shortcut as u32), shortcut);
+    fn reads_back_the_shortcut_it_saved() {
+        for stored in [
+            Shortcut::ZONE_DEFAULT,
+            Shortcut::PAUSE_DEFAULT,
+            Shortcut::new(MOD_CONTROL | MOD_ALT, VK_LEFT).expect("valid"),
+        ] {
+            assert_eq!(Shortcut::from_number(stored.to_number()), Some(stored));
         }
-        assert_eq!(Shortcut::from_number(3), Shortcut::WinShift);
-        assert_eq!(Shortcut::from_number(u32::MAX), Shortcut::WinShift);
+        assert_eq!(Shortcut::ZONE_DEFAULT.to_number(), 0x000C_005A);
+    }
+
+    #[test]
+    fn rejects_shortcuts_that_are_not_safe_to_register() {
+        let z = u16::from(b'Z');
+        for (modifiers, key) in [
+            (0, z),
+            (MOD_SHIFT.0, z),
+            (MOD_WIN.0 | 0x4000, z),
+            (MOD_WIN.0, 0),
+            (MOD_WIN.0, 1),
+            (MOD_WIN.0, 0xFF),
+            (MOD_WIN.0, 0x15A),
+            (MOD_WIN.0, VK_SHIFT.0),
+            (MOD_WIN.0, VK_CONTROL.0),
+            (MOD_WIN.0, VK_MENU.0),
+            (MOD_WIN.0, VK_LWIN.0),
+            (MOD_WIN.0, VK_RWIN.0),
+            (MOD_WIN.0, VK_LSHIFT.0),
+            (MOD_WIN.0, VK_RMENU.0),
+        ] {
+            assert_eq!(shortcut(modifiers, key), None, "{modifiers:#x} {key:#x}");
+        }
+        for modifiers in [MOD_CONTROL.0, MOD_ALT.0, MOD_WIN.0] {
+            assert!(shortcut(modifiers, z).is_some(), "{modifiers:#x}");
+        }
+    }
+
+    #[test]
+    fn names_the_modifiers_in_order_and_then_the_key() {
+        assert_eq!(Shortcut::ZONE_DEFAULT.name(), "Win+Shift+Z");
+        let all = shortcut(0xF, u16::from(b'Q')).expect("valid");
+        assert_eq!(all.name(), "Win+Ctrl+Alt+Shift+Q");
+        let function = shortcut(MOD_ALT.0, VK_F13.0).expect("valid");
+        assert_eq!(function.name(), "Alt+F13");
+    }
+
+    #[test]
+    fn garbage_means_the_default_and_the_two_shortcuts_differ() {
+        let (zone, pause) = (Shortcut::ZONE_DEFAULT, Shortcut::PAUSE_DEFAULT);
+        let other = shortcut(MOD_ALT.0, u16::from(b'P')).expect("valid");
+        for garbage in [None, Some(0), Some(u32::MAX)] {
+            assert_eq!(stored_zone(garbage), zone);
+            assert_eq!(stored_pause(garbage, zone), pause);
+        }
+        assert_eq!(stored_pause(Some(other.to_number()), zone), other);
+        assert_eq!(stored_pause(Some(other.to_number()), other), pause);
+        assert_eq!(stored_pause(Some(pause.to_number()), pause), zone);
+        assert_eq!(stored_pause(None, pause), zone);
+    }
+
+    #[test]
+    fn falls_back_to_automatic_for_an_unknown_language() {
+        for language in [Language::Automatic, Language::Spanish, Language::English] {
+            assert_eq!(Language::from_number(language as u32), language);
+        }
+        assert_eq!(Language::from_number(3), Language::Automatic);
+        assert_eq!(Language::from_number(u32::MAX), Language::Automatic);
     }
 }

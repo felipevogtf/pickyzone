@@ -202,10 +202,10 @@ impl Buttons {
                 } else {
                     strings.pause
                 },
-                self.pause_shortcut.map(Shortcut::pause_keys),
+                self.pause_shortcut.map(Shortcut::name),
             ),
             // The other process has it, and may have changed it meanwhile.
-            CHANGE_ZONE => (strings.change_zone, Some(settings::shortcut().zone_keys())),
+            CHANGE_ZONE => (strings.change_zone, Some(settings::zone_shortcut().name())),
             _ => (strings.stop, None),
         };
         let explanation = keys.map_or(name.to_string(), |keys| format!("{name}  {keys}"));
