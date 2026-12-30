@@ -28,6 +28,13 @@ pub const DIM: Color = Color {
 
 #[derive(Clone, Copy)]
 pub struct Theme {
+    pub dark: bool,
+    /// Behind the cards of a window of its own.
+    pub background: Color,
+    /// What goes over `highlight`.
+    pub on_highlight: Color,
+    /// For what went wrong, over `card`.
+    pub critical: Color,
     /// For what goes over the screen.
     pub accent: Color,
     /// The accent for what goes over `card`.
@@ -43,7 +50,11 @@ pub struct Theme {
 
 impl Theme {
     pub fn current() -> Self {
-        let dark = !apps_use_light_theme();
+        Self::new(!apps_use_light_theme())
+    }
+
+    /// With the accent of Windows, in light or dark.
+    pub fn new(dark: bool) -> Self {
         let system = system_color(UIColorType::Accent).unwrap_or_else(|error| {
             eprintln!("could not read the accent color: {error}");
             WINDOWS_BLUE
@@ -58,6 +69,10 @@ impl Theme {
         let animations = client_area_animations();
         if dark {
             Self {
+                dark,
+                background: rgb(0x20, 0x20, 0x20),
+                on_highlight: rgb(0x00, 0x00, 0x00),
+                critical: rgb(0xff, 0x99, 0xa4),
                 accent,
                 highlight: light_accent,
                 card: rgb(0x2c, 0x2c, 0x2c),
@@ -70,6 +85,10 @@ impl Theme {
             }
         } else {
             Self {
+                dark,
+                background: rgb(0xee, 0xee, 0xee),
+                on_highlight: WHITE,
+                critical: DANGER,
                 accent,
                 highlight: accent,
                 card: rgb(0xf9, 0xf9, 0xf9),

@@ -116,6 +116,10 @@ fn key_name(key: VIRTUAL_KEY) -> String {
     let name = String::from_utf16_lossy(&name[..length.max(0) as usize]);
     match u8::try_from(key.0) {
         _ if name.chars().count() == 1 => name.to_uppercase(),
+        // Windows shouts them: "SPACE".
+        _ if !name.is_empty() && name.chars().all(|letter| letter.is_ascii_uppercase()) => {
+            name[..1].to_string() + &name[1..].to_lowercase()
+        }
         _ if !name.is_empty() => name,
         // Windows has no name for the ones past F12.
         _ if (VK_F1.0..=VK_F24.0).contains(&key.0) => format!("F{}", key.0 - VK_F1.0 + 1),

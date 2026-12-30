@@ -28,6 +28,7 @@ const ID: u32 = 1;
 const CHOOSE_ZONE: usize = 1;
 const TOGGLE_AUTOSTART: usize = 2;
 const EXIT: usize = 3;
+const SETTINGS: usize = 4;
 
 pub enum Event {
     Click,
@@ -36,6 +37,7 @@ pub enum Event {
 
 pub enum Command {
     ChooseZone,
+    Settings,
     ToggleAutostart,
     Exit,
 }
@@ -134,6 +136,7 @@ pub fn menu(window: HWND, at: POINT, shortcut: Shortcut, autostart: bool) -> Opt
     };
     match chosen {
         CHOOSE_ZONE => Some(Command::ChooseZone),
+        SETTINGS => Some(Command::Settings),
         TOGGLE_AUTOSTART => Some(Command::ToggleAutostart),
         EXIT => Some(Command::Exit),
         _ => None,
@@ -148,6 +151,8 @@ fn build(shortcut: Shortcut, autostart: bool) -> Result<HMENU> {
         let keys = shortcut.name().replace('&', "&&");
         let choose = format!("{}\t{keys}", strings.choose_zone);
         AppendMenuW(menu, MF_STRING, CHOOSE_ZONE, &HSTRING::from(choose))?;
+        let settings = HSTRING::from(format!("{}…", strings.settings));
+        AppendMenuW(menu, MF_STRING, SETTINGS, &settings)?;
         let checked = if autostart { MF_CHECKED } else { MF_STRING };
         let name = HSTRING::from(strings.start_with_windows);
         AppendMenuW(menu, checked, TOGGLE_AUTOSTART, &name)?;

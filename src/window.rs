@@ -108,11 +108,16 @@ pub fn run<H: Handler>(class: PCWSTR, start: impl FnOnce(HWND) -> Result<H>) -> 
         height: 0,
     };
     let _window = Window::open(class, WINDOW_EX_STYLE::default(), nowhere, start)?;
+    pump();
+    Ok(())
+}
+
+/// Gives the windows of this thread their messages, until `PostQuitMessage`.
+pub fn pump() {
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         unsafe { DispatchMessageW(&message) };
     }
-    Ok(())
 }
 
 /// Tells `owner` something about the window `from`, without waiting for it to listen.

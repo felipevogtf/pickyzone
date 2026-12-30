@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::settings::{self, Shortcut};
 use crate::tray::{self, Tray};
 use crate::window::Deferred;
-use crate::{autostart, instance_name, session, text, window};
+use crate::{autostart, instance_name, panel, session, text, window};
 
 const CLASS: &str = "PickyZone";
 
@@ -195,7 +195,7 @@ impl App {
             self.start_timer(SESSION_TIMER, SESSION_MILLISECONDS);
             return;
         }
-        match open_session() {
+        match open_process(session::ARGUMENT) {
             Ok(session) => self.session = Some(session),
             Err(error) => {
                 eprintln!("could not start sharing: {error}");
@@ -249,6 +249,12 @@ impl App {
     fn run_command(&mut self, command: tray::Command) {
         match command {
             tray::Command::ChooseZone => self.choose_zone(),
+            // Another process too, that ends with the panel.
+            tray::Command::Settings => {
+                if let Err(error) = open_process(panel::ARGUMENT) {
+                    eprintln!("could not open the settings: {error}");
+                }
+            }
             tray::Command::ToggleAutostart => {
                 if let Err(error) = autostart::set(!autostart::is_enabled()) {
                     eprintln!("could not change whether it starts with Windows: {error}");
@@ -317,14 +323,15 @@ fn id(shortcut: Shortcut) -> i32 {
     (shortcut.modifiers().0 << 8 | u32::from(shortcut.key().0)) as i32
 }
 
-fn open_session() -> std::io::Result<Child> {
-    let session = Command::new(env::current_exe()?)
-        .arg(session::ARGUMENT)
+/// This program again, as a session or as the settings.
+fn open_process(argument: &str) -> std::io::Result<Child> {
+    let child = Command::new(env::current_exe()?)
+        .arg(argument)
         .creation_flags(DETACHED_PROCESS.0)
         .spawn()?;
     // Windows only lets it take the keyboard with the permission of whoever got the shortcut.
-    if let Err(error) = unsafe { AllowSetForegroundWindow(session.id()) } {
-        eprintln!("the session may open without the keyboard: {error}");
+    if let Err(error) = unsafe { AllowSetForegroundWindow(child.id()) } {
+        eprintln!("it may open without the keyboard: {error}");
     }
-    Ok(session)
+    Ok(child)
 }

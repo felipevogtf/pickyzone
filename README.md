@@ -17,7 +17,7 @@ It stays in the tray. Running it again while it is open opens the selector.
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Open the zone selector, or close it. Sharing goes on meanwhile |
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | Pause or go on. While paused, the others see the last picture |
 
-Both shortcuts can be changed. What is already being shared keeps the pause shortcut it started with.
+Both shortcuts can be changed in the settings. What is already being shared keeps the pause shortcut it started with.
 
 In the selector:
 
@@ -42,10 +42,25 @@ A click opens the selector. A right click (or the menu key) opens the menu:
 | Entry | Action |
 |---|---|
 | Choose zone | The same as the shortcut |
+| Settings… | Opens the settings |
 | Start with Windows | Off by default |
 | Exit | Stops sharing and closes the program |
 
 ## Settings
+
+**Settings…** in the menu of the tray icon (or `pickyzone.exe --settings`) opens a small panel by the tray, in light or dark as Windows is:
+
+| Row | Control |
+|---|---|
+| Choose zone, Pause | **Change**, then press the new combination. It needs <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or <kbd>Win</kbd> with another key. <kbd>Esc</kbd> alone cancels, and so do 10 seconds without a key |
+| Start with Windows | A switch |
+| Language | Automatic (the one of Windows), Español or English |
+
+Changes are saved at once. A combination that another app or the other action already has is refused, and the row says why. The panel closes with <kbd>Esc</kbd> or by clicking elsewhere, and works with the keyboard: <kbd>Tab</kbd> or the arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to activate. Screen readers do not read it yet.
+
+While it waits for a combination, a low-level keyboard hook keeps the keys from Windows and from the shortcuts of this program. It exists only then, and only takes what is typed while the panel has the keyboard.
+
+### What is stored
 
 In the registry, under `HKCU\Software\PickyZone`: the two shortcuts, the language (the one of Windows by default), the last region and the bounds of its monitor, and whether the welcome and the hint were shown. A missing or invalid value means the default; delete the key to start over. The selector highlights the last region when the monitor has the same bounds.
 
@@ -53,13 +68,14 @@ Starting with Windows is the value `PickyZone` of `HKCU\Software\Microsoft\Windo
 
 ## Structure
 
-The program runs as two processes. `app` stays in memory with the tray icon and only waits for the shortcut. `session` does the sharing and ends with it, because graphics drivers keep about 100 MB until the process that used them ends.
+The program runs as separate processes. `app` stays in memory with the tray icon and only waits for the shortcut. `session` does the sharing and ends with it, because graphics drivers keep about 100 MB until the process that used them ends. `panel` is the settings and ends when they close.
 
 | File | Responsibility |
 |---|---|
 | `src/app.rs` | The process that waits |
 | `src/session.rs` | The process that shares |
 | `src/tray.rs` | The tray icon, its menu and its notifications |
+| `src/panel.rs` | The settings panel |
 | `src/settings.rs` | What is remembered, in the registry |
 | `src/autostart.rs` | Starting with Windows |
 | `src/sharing.rs` | One zone being shared: its window and the thread that updates it |

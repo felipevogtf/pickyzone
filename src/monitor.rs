@@ -1,7 +1,7 @@
 //! The monitor to share from.
 
 use windows::core::Result;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
@@ -32,6 +32,11 @@ impl Monitor {
         })
     }
 
+    /// What the taskbar and docked windows leave free.
+    pub fn work_area(self) -> Result<Region> {
+        Ok(region(info(self.handle)?.rcWork))
+    }
+
     /// Physical pixels per DIP, as set for this monitor.
     pub fn scale(self) -> f32 {
         let (mut dpi, mut same) = (96, 96);
@@ -50,16 +55,23 @@ impl Monitor {
 }
 
 fn bounds(handle: HMONITOR) -> Result<Region> {
+    Ok(region(info(handle)?.rcMonitor))
+}
+
+fn info(handle: HMONITOR) -> Result<MONITORINFO> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     unsafe { GetMonitorInfoW(handle, &mut info).ok()? };
-    let area = info.rcMonitor;
-    Ok(Region {
+    Ok(info)
+}
+
+fn region(area: RECT) -> Region {
+    Region {
         x: area.left,
         y: area.top,
         width: area.right - area.left,
         height: area.bottom - area.top,
-    })
+    }
 }

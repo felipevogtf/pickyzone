@@ -8,6 +8,7 @@ pub mod frame;
 pub mod gpu;
 pub mod mirror;
 pub mod monitor;
+pub mod panel;
 pub mod pill;
 pub mod region;
 pub mod selector;

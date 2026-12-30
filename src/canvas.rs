@@ -22,9 +22,11 @@ use windows::Win32::Graphics::DirectComposition::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -42,6 +44,26 @@ const FONT: PCWSTR = w!("Segoe UI Variable Text");
 const ICONS: PCWSTR = w!("Segoe Fluent Icons");
 const FADE_SECONDS: f32 = 0.12;
 pub const FADE_MILLISECONDS: u32 = (FADE_SECONDS * 1000.0) as u32;
+
+/// How a line of text is set.
+#[derive(Clone, Copy)]
+struct Style {
+    alignment: DWRITE_TEXT_ALIGNMENT,
+    weight: DWRITE_FONT_WEIGHT,
+}
+
+const CENTERED: Style = Style {
+    alignment: DWRITE_TEXT_ALIGNMENT_CENTER,
+    weight: DWRITE_FONT_WEIGHT_NORMAL,
+};
+const LEFT: Style = Style {
+    alignment: DWRITE_TEXT_ALIGNMENT_LEADING,
+    ..CENTERED
+};
+const RIGHT: Style = Style {
+    alignment: DWRITE_TEXT_ALIGNMENT_TRAILING,
+    ..CENTERED
+};
 
 /// A size in DIPs, in the pixels of a monitor with that scale.
 pub fn px(dips: f32, scale: f32) -> i32 {
@@ -150,7 +172,7 @@ impl Graphics {
     /// Width and height of one line of text.
     pub fn measure(&self, text: &str, size: f32) -> Result<(i32, i32)> {
         let text: Vec<u16> = text.encode_utf16().collect();
-        let format = self.format(FONT, size)?;
+        let format = self.format(FONT, size, CENTERED)?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {
             self.write
@@ -160,21 +182,27 @@ impl Graphics {
         Ok((metrics.width.ceil() as i32, metrics.height.ceil() as i32))
     }
 
-    /// One line, centered.
-    fn format(&self, font: PCWSTR, size: f32) -> Result<IDWriteTextFormat> {
+    /// One line, cut with an ellipsis if it does not fit.
+    fn format(&self, font: PCWSTR, size: f32, style: Style) -> Result<IDWriteTextFormat> {
         unsafe {
             let format = self.write.CreateTextFormat(
                 font,
                 None,
-                DWRITE_FONT_WEIGHT_NORMAL,
+                style.weight,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 size,
                 w!(""),
             )?;
-            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            format.SetTextAlignment(style.alignment)?;
             format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                ..Default::default()
+            };
+            let ellipsis = self.write.CreateEllipsisTrimmingSign(&format)?;
+            format.SetTrimming(&trimming, &ellipsis)?;
             Ok(format)
         }
     }
@@ -277,16 +305,43 @@ impl Paint<'_> {
 
     /// One line in the middle of `area`.
     pub fn text(&self, text: &str, area: Region, size: f32, color: Color) -> Result<()> {
-        self.line(FONT, text, area, size, color)
+        self.line(FONT, text, area, size, color, CENTERED)
+    }
+
+    /// One line from the left edge of `area`.
+    pub fn text_left(&self, text: &str, area: Region, size: f32, color: Color) -> Result<()> {
+        self.line(FONT, text, area, size, color, LEFT)
+    }
+
+    /// One line up to the right edge of `area`.
+    pub fn text_right(&self, text: &str, area: Region, size: f32, color: Color) -> Result<()> {
+        self.line(FONT, text, area, size, color, RIGHT)
+    }
+
+    /// Like `text_left`, in semibold.
+    pub fn title(&self, text: &str, area: Region, size: f32, color: Color) -> Result<()> {
+        let style = Style {
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            ..LEFT
+        };
+        self.line(FONT, text, area, size, color, style)
     }
 
     pub fn icon(&self, glyph: &str, area: Region, size: f32, color: Color) -> Result<()> {
-        self.line(ICONS, glyph, area, size, color)
+        self.line(ICONS, glyph, area, size, color, CENTERED)
     }
 
-    fn line(&self, font: PCWSTR, text: &str, area: Region, size: f32, color: Color) -> Result<()> {
+    fn line(
+        &self,
+        font: PCWSTR,
+        text: &str,
+        area: Region,
+        size: f32,
+        color: Color,
+        style: Style,
+    ) -> Result<()> {
         let text: Vec<u16> = text.encode_utf16().collect();
-        let format = self.canvas.graphics.format(font, size)?;
+        let format = self.canvas.graphics.format(font, size, style)?;
         unsafe {
             self.brush.SetColor(&color);
             self.canvas.context.DrawText(
