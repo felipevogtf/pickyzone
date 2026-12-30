@@ -1,6 +1,6 @@
 //! The window people share in their call.
 
-use windows::core::{w, Interface, Result, PCWSTR};
+use windows::core::{w, Interface, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{
@@ -22,8 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::gpu::Gpu;
 use crate::region::Region;
+use crate::text;
 
-pub const TITLE: PCWSTR = w!("Zona compartida");
 const CLASS: PCWSTR = w!("ShareZoneMirror");
 
 const GAP: i32 = 100;
@@ -52,7 +52,7 @@ impl Mirror {
             let window = CreateWindowExW(
                 WS_EX_APPWINDOW,
                 CLASS,
-                TITLE,
+                &HSTRING::from(text::strings().shared_window),
                 WS_POPUP,
                 0,
                 0,

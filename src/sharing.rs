@@ -90,6 +90,14 @@ impl Sharing {
         self.mirror.window()
     }
 
+    pub fn monitor(&self) -> Monitor {
+        self.monitor
+    }
+
+    pub fn region(&self) -> Region {
+        self.region
+    }
+
     /// Keeps the window away from every monitor after they change. False if the shared one did, and it is over.
     pub fn stay_outside(&self) -> Result<bool> {
         if !self.monitor.is_current() {

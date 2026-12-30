@@ -5,6 +5,7 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::region::Region;
@@ -29,6 +30,17 @@ impl Monitor {
             handle,
             bounds: bounds(handle)?,
         })
+    }
+
+    /// Physical pixels per DIP, as set for this monitor.
+    pub fn scale(self) -> f32 {
+        let (mut dpi, mut same) = (96, 96);
+        if let Err(error) =
+            unsafe { GetDpiForMonitor(self.handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) }
+        {
+            eprintln!("could not read the scale of the monitor: {error}");
+        }
+        dpi as f32 / 96.0
     }
 
     /// False once it is unplugged, or has another size or place.

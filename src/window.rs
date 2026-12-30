@@ -1,4 +1,4 @@
-//! Hidden windows that receive the messages of a process.
+//! Windows that give their messages to a handler, and what they all need.
 
 use std::cell::RefCell;
 
@@ -6,54 +6,120 @@ use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindowLongPtrW,
-    RegisterClassW, SetWindowLongPtrW, GWLP_USERDATA, MSG, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    GetWindowLongPtrW, LoadCursorW, PostMessageW, RegisterClassW, SetWindowDisplayAffinity,
+    SetWindowLongPtrW, GWLP_USERDATA, IDC_ARROW, MSG, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
+    WM_CLOSE, WM_DISPLAYCHANGE, WNDCLASSW, WS_POPUP,
 };
+
+use crate::region::Region;
 
 pub trait Handler {
     /// False to let Windows do what it does with that message.
     fn handle(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool;
 }
 
+/// A window and its handler, closed when dropped. Never drop it from inside its own handler.
+pub struct Window<H: Handler> {
+    // Fields drop in this order: the window stops using the handler before it goes away.
+    handle: Handle,
+    handler: Box<RefCell<H>>,
+}
+
+impl<H: Handler> Window<H> {
+    /// Hidden, without a frame, at `bounds`. Each handler type needs a class of its own.
+    pub fn open(
+        class: PCWSTR,
+        style: WINDOW_EX_STYLE,
+        bounds: Region,
+        start: impl FnOnce(HWND) -> Result<H>,
+    ) -> Result<Self> {
+        let handle = unsafe {
+            let instance = GetModuleHandleW(None)?.into();
+            // The second time it fails because the class is there, and creating the window tells any other problem.
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(on_message::<H>),
+                hInstance: instance,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                lpszClassName: class,
+                ..Default::default()
+            });
+            Handle(CreateWindowExW(
+                style,
+                class,
+                class,
+                WS_POPUP,
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                bounds.height,
+                None,
+                None,
+                Some(instance),
+                None,
+            )?)
+        };
+        let handler = Box::new(RefCell::new(start(handle.0)?));
+        unsafe { SetWindowLongPtrW(handle.0, GWLP_USERDATA, &raw const *handler as isize) };
+        Ok(Self { handle, handler })
+    }
+
+    pub fn handle(&self) -> HWND {
+        self.handle.0
+    }
+
+    pub fn handler(&self) -> &RefCell<H> {
+        &self.handler
+    }
+}
+
+struct Handle(HWND);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe {
+            // The handler is about to go away, and the window may still get messages.
+            SetWindowLongPtrW(self.0, GWLP_USERDATA, 0);
+            if let Err(error) = DestroyWindow(self.0) {
+                eprintln!("could not close a window: {error}");
+            }
+        }
+    }
+}
+
 /// Opens a hidden window of `class` and gives its messages to what `start` makes, until `PostQuitMessage`.
+/// Not a message-only window: those are not told when the monitors change.
 pub fn run<H: Handler>(class: PCWSTR, start: impl FnOnce(HWND) -> Result<H>) -> Result<()> {
-    let window = open::<H>(class)?;
-    let handler = RefCell::new(start(window)?);
-    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, &raw const handler as isize) };
+    let nowhere = Region {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    };
+    let _window = Window::open(class, WINDOW_EX_STYLE::default(), nowhere, start)?;
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         unsafe { DispatchMessageW(&message) };
     }
-    // The handler is about to go away, and the window may still get messages.
-    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 0) };
     Ok(())
 }
 
-/// Not a message-only window: those are not told when the monitors change.
-fn open<H: Handler>(class: PCWSTR) -> Result<HWND> {
-    unsafe {
-        let instance = GetModuleHandleW(None)?.into();
-        RegisterClassW(&WNDCLASSW {
-            lpfnWndProc: Some(on_message::<H>),
-            hInstance: instance,
-            lpszClassName: class,
-            ..Default::default()
-        });
-        CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            class,
-            class,
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance),
-            None,
-        )
+/// Tells `owner` something about the window `from`, without waiting for it to listen.
+pub fn notify(owner: HWND, message: u32, from: HWND) {
+    let from = LPARAM(from.0 as isize);
+    if let Err(error) = unsafe { PostMessageW(Some(owner), message, WPARAM(0), from) } {
+        eprintln!("could not send a message: {error}");
     }
+}
+
+/// Only who shares sees `window`: it is left out of every capture of the screen.
+pub fn exclude_from_capture(window: HWND) -> Result<()> {
+    // So that screenshots can check how it looks.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("SHAREZONE_VISIBLE").is_some_and(|value| value == "1") {
+        return Ok(());
+    }
+    unsafe { SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) }
 }
 
 extern "system" fn on_message<H: Handler>(
@@ -64,9 +130,14 @@ extern "system" fn on_message<H: Handler>(
 ) -> LRESULT {
     let handler = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *const RefCell<H>;
     // It is taken when a message arrives in the middle of another one.
-    let handled = unsafe { handler.as_ref() }
-        .and_then(|handler| handler.try_borrow_mut().ok())
-        .is_some_and(|mut handler| handler.handle(message, wparam, lparam));
+    let handled = match unsafe { handler.as_ref() }.map(RefCell::try_borrow_mut) {
+        Some(Ok(mut handler)) => handler.handle(message, wparam, lparam),
+        // These are not sent again, so they wait for their turn.
+        Some(Err(_)) if matches!(message, WM_CLOSE | WM_DISPLAYCHANGE) => unsafe {
+            PostMessageW(Some(window), message, wparam, lparam).is_ok()
+        },
+        _ => false,
+    };
     if handled {
         LRESULT(0)
     } else {
