@@ -13,7 +13,9 @@ pub type Color = D2D1_COLOR_F;
 
 pub const WHITE: Color = rgb(0xff, 0xff, 0xff);
 const WINDOWS_BLUE: Color = rgb(0x00, 0x78, 0xd4);
-const WINDOWS_LIGHT_BLUE: Color = rgb(0x4c, 0xc2, 0xff);
+/// For a gray accent, from black to white, over a light card and over a dark one: always readable.
+const DARK_GRAY: Color = rgb(0x46, 0x46, 0x46);
+const LIGHT_GRAY: Color = rgb(0xce, 0xce, 0xce);
 /// The border while paused.
 pub const PAUSED: Color = rgb(0x9a, 0x9a, 0x9a);
 pub const DANGER: Color = rgb(0xc4, 0x2b, 0x1c);
@@ -35,7 +37,7 @@ pub struct Theme {
     pub on_highlight: Color,
     /// For what went wrong, over `card`.
     pub critical: Color,
-    /// For what goes over the screen.
+    /// For what goes over the screen: never gray.
     pub accent: Color,
     /// The accent for what goes over `card`.
     pub highlight: Color,
@@ -59,12 +61,12 @@ impl Theme {
             eprintln!("could not read the accent color: {error}");
             WINDOWS_BLUE
         });
-        // A gray accent gets lost over the screen, and looks like the pause.
-        let (accent, light_accent) = if is_gray(system) {
-            (WINDOWS_BLUE, WINDOWS_LIGHT_BLUE)
+        // Over the screen a gray accent gets lost, and looks like the pause.
+        let (accent, dark_accent, light_accent) = if is_gray(system) {
+            (WINDOWS_BLUE, DARK_GRAY, LIGHT_GRAY)
         } else {
             let light = system_color(UIColorType::AccentLight2).unwrap_or(system);
-            (system, light)
+            (system, system, light)
         };
         let animations = client_area_animations();
         if dark {
@@ -90,7 +92,7 @@ impl Theme {
                 on_highlight: WHITE,
                 critical: DANGER,
                 accent,
-                highlight: accent,
+                highlight: dark_accent,
                 card: rgb(0xf9, 0xf9, 0xf9),
                 hover: rgb(0xec, 0xec, 0xec),
                 pressed: rgb(0xe2, 0xe2, 0xe2),
