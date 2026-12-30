@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="Licencia MIT"></a>
   <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
   <img src="https://img.shields.io/badge/built_with-Rust-b7410e" alt="Rust">
 </p>
@@ -137,4 +138,8 @@ Si una combinación ya está ocupada, o escribe un carácter con `AltGr`, no se 
 
 PickyZone está hecha con Rust y la API de Windows, sin vista web. La estructura y sus razones están en [docs/architecture.md](docs/architecture.md), en inglés.
 
-Del autor de [StickyPicky](https://github.com/felipevogtf/stickypicky), un panel de stickers y GIF para Windows 11.
+## Licencia
+
+[MIT](LICENSE) © Felipe Vogt.
+
+PickyZone es un proyecto independiente, sin relación con Microsoft. Del autor de [StickyPicky](https://github.com/felipevogtf/stickypicky), un panel de stickers y GIF para Windows 11.

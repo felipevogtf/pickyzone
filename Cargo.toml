@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Share one part of your screen in a call, on Windows 11"
 authors = ["Felipe Vogt"]
+license = "MIT"
 publish = false
 
 [lints.clippy]

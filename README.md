@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
   <img src="https://img.shields.io/badge/built_with-Rust-b7410e" alt="Rust">
 </p>
@@ -135,4 +136,8 @@ A combination that is already taken, or that writes a character with `AltGr`, is
 
 PickyZone is built with Rust and the Windows API, without a web view. The structure and the reasons behind it are in [docs/architecture.md](docs/architecture.md).
 
-From the author of [StickyPicky](https://github.com/felipevogtf/stickypicky), a sticker and GIF picker for Windows 11.
+## License
+
+[MIT](LICENSE) © Felipe Vogt.
+
+PickyZone is an independent project, not affiliated with Microsoft. From the author of [StickyPicky](https://github.com/felipevogtf/stickypicky), a sticker and GIF picker for Windows 11.
