@@ -22,8 +22,6 @@
   <a href="README.es.md">Español</a>
 </p>
 
-> **In development.** The app works, but there is no installer or Microsoft Store package yet: for now you build it yourself.
-
 ## Features
 
 - **Opens anywhere** with a global shortcut you can change.
@@ -54,16 +52,14 @@
 
 ## Install
 
-You need stable Rust and the Visual Studio C++ Build Tools.
-
-```powershell
-git clone https://github.com/felipevogtf/pickyzone.git
-cd pickyzone
-cargo build --release
-.\target\release\pickyzone.exe
-```
+1. Open [Releases](https://github.com/felipevogtf/pickyzone/releases) and download `PickyZone_x.y.z_x64-setup.exe`.
+2. Run it. It installs for your user only, without administrator rights.
+3. The installer is not code-signed, so Windows may show "Windows protected your PC". If you trust this project, choose **More info**, then **Run anyway**.
+   You can also [build it yourself](#development).
 
 It stays in the system tray. To open it every day, turn on **Start with Windows** in its settings.
+
+To update it, run the new installer: your settings stay. To uninstall it, use **Settings > Apps > Installed apps** in Windows, which removes its settings too.
 
 ## Share a zone
 
@@ -127,17 +123,27 @@ A combination that is already taken, or that writes a character with `AltGr`, is
 
 ## Development
 
+You need stable Rust and the Visual Studio C++ Build Tools.
+
+```powershell
+git clone https://github.com/felipevogtf/pickyzone.git
+cd pickyzone
+cargo build --release
+.\target\release\pickyzone.exe
+```
+
 | Command | Purpose |
 |---|---|
 | `cargo run` | A debug build |
 | `scripts\check.ps1` | Format, lint and tests. Needs PowerShell 7 |
 | `scripts\icon.ps1` | Draws `assets\icon.ico` |
+| `scripts\installer.ps1` | Builds the installer. Needs PowerShell 7 and [Inno Setup 6](https://jrsoftware.org/isinfo.php) |
 | `cargo run --release --example window_check` | Shares a zone, captures its window as a call app would and counts the changes that arrive |
 
 PickyZone is built with Rust and the Windows API, without a web view. The structure and the reasons behind it are in [docs/architecture.md](docs/architecture.md).
 
 ## License
 
-[MIT](LICENSE) © Felipe Vogt.
+[MIT](LICENSE) © Felipe Vogt. The licenses of what it includes are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
 PickyZone is an independent project, not affiliated with Microsoft. From the author of [StickyPicky](https://github.com/felipevogtf/stickypicky), a sticker and GIF picker for Windows 11.

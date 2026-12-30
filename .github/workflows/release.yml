@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The tag must match the app version
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME, app $version" }
+      - run: ./scripts/check.ps1
+      - name: Build the installer and try it
+        run: |
+          $setup = ./scripts/installer.ps1
+          ./scripts/installer-check.ps1 $setup
+          "SETUP=$setup" >> $env:GITHUB_ENV
+      - name: Leave the installer in a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = Split-Path $env:SETUP -Leaf
+          $hash = (Get-FileHash $env:SETUP -Algorithm SHA256).Hash
+          $notes = "PickyZone for Windows 11. Download ``$name`` and run it. The installer is not code-signed, so Windows may ask you to confirm.`n`nSHA-256: ``$hash``"
+          # GitHub would leave two drafts with the same name.
+          if ((gh release list --json tagName --jq '.[].tagName') -contains $env:GITHUB_REF_NAME) { throw 'Delete the previous draft first' }
+          gh release create $env:GITHUB_REF_NAME $env:SETUP --draft --title "PickyZone $env:GITHUB_REF_NAME" --notes $notes
