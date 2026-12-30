@@ -47,7 +47,8 @@ impl<H: Handler> Window<H> {
             Handle(CreateWindowExW(
                 style,
                 class,
-                class,
+                // Without a title, or call apps would offer it among the windows to share.
+                None,
                 WS_POPUP,
                 bounds.x,
                 bounds.y,
