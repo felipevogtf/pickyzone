@@ -2,7 +2,7 @@
 
 use std::env;
 
-use pickyzone::{app, instance_name, panel, session};
+use pickyzone::{app, autostart, instance_name, panel, session};
 use windows::core::{Owned, Result};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -29,7 +29,8 @@ fn main() -> Result<()> {
         // Running the program again is asking for the selector, or for the settings.
         if is_settings {
             panel::activate_running();
-        } else if !is_session {
+        // Another copy may start with Windows too: that is not asking for anything.
+        } else if !is_session && !autostart::is_starting() {
             app::activate_running();
         }
         return Ok(());

@@ -105,6 +105,8 @@ A combination that is already taken, or that writes a character with `AltGr`, is
 - While you record a new shortcut, and only then, PickyZone listens to the keyboard to know which keys you press. It ignores what is typed in other windows.
 - Its settings stay on your PC, in the registry under `HKCU\Software\PickyZone`.
 
+The full text is in the [privacy policy](PRIVACY.md).
+
 ## FAQ
 
 **The shortcut does nothing.** Another app may be using it. Open **Settings…** from the tray icon and choose a different one.
@@ -136,8 +138,9 @@ cargo build --release
 |---|---|
 | `cargo run` | A debug build |
 | `scripts\check.ps1` | Format, lint and tests. Needs PowerShell 7 |
-| `scripts\icon.ps1` | Draws `assets\icon.ico` |
+| `scripts\icon.ps1` | Draws `assets\icon.ico` and the images of the Store package |
 | `scripts\installer.ps1` | Builds the installer. Needs PowerShell 7 and [Inno Setup 6](https://jrsoftware.org/isinfo.php) |
+| `scripts\msix.ps1` | Builds the package for Microsoft Store. Needs PowerShell 7 and the Windows SDK |
 | `cargo run --release --example window_check` | Shares a zone, captures its window as a call app would and counts the changes that arrive |
 
 PickyZone is built with Rust and the Windows API, without a web view. The structure and the reasons behind it are in [docs/architecture.md](docs/architecture.md).

@@ -107,6 +107,8 @@ Si una combinación ya está ocupada, o escribe un carácter con `AltGr`, no se 
 - Mientras grabas un atajo nuevo, y solo entonces, PickyZone escucha el teclado para saber qué teclas presionas. Ignora lo que se escribe en otras ventanas.
 - Los ajustes quedan en tu PC, en el registro, en `HKCU\Software\PickyZone`.
 
+El texto completo está en la [política de privacidad](PRIVACY.es.md).
+
 ## Preguntas frecuentes
 
 **El atajo no hace nada.** Puede que otra app lo esté usando. Abre **Ajustes…** desde el icono de la bandeja y elige otro.
@@ -138,8 +140,9 @@ cargo build --release
 |---|---|
 | `cargo run` | Una versión de depuración |
 | `scripts\check.ps1` | Formato, lint y pruebas. Necesita PowerShell 7 |
-| `scripts\icon.ps1` | Dibuja `assets\icon.ico` |
+| `scripts\icon.ps1` | Dibuja `assets\icon.ico` y las imágenes del paquete de la Store |
 | `scripts\installer.ps1` | Crea el instalador. Necesita PowerShell 7 e [Inno Setup 6](https://jrsoftware.org/isinfo.php) |
+| `scripts\msix.ps1` | Crea el paquete para Microsoft Store. Necesita PowerShell 7 y el SDK de Windows |
 | `cargo run --release --example window_check` | Comparte una zona, captura su ventana como lo haría una llamada y cuenta los cambios que llegan |
 
 PickyZone está hecha con Rust y la API de Windows, sin vista web. La estructura y sus razones están en [docs/architecture.md](docs/architecture.md), en inglés.

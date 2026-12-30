@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For Microsoft Store. The identity comes from Partner Center, and scripts/msix.ps1 puts the version. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap desktop rescap">
+  <Identity Name="FelipeVogt.PickyZone" Publisher="CN=4D2CF230-A772-4F18-A0D9-2D65946F084F" Version="0.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>PickyZone</DisplayName>
+    <PublisherDisplayName>Felipe Vogt</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en" />
+    <Resource Language="es" />
+  </Resources>
+  <Applications>
+    <Application Id="PickyZone" Executable="pickyzone.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="PickyZone"
+        Description="Share one part of your screen in a call"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- The same TaskId as in src/autostart.rs. -->
+        <desktop:Extension Category="windows.startupTask" Executable="pickyzone.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="PickyZone" Enabled="false" DisplayName="PickyZone" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

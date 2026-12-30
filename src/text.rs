@@ -39,6 +39,8 @@ pub struct Text {
     pub everyday: &'static str,
     pub used_by_other_action: &'static str,
     pub used_by_other_app: &'static str,
+    /// Windows does not let the app start with it.
+    pub turned_off: &'static str,
     /// In these, `{keys}` is a shortcut.
     pub welcome: &'static str,
     pub shortcut_taken: &'static str,
@@ -77,6 +79,7 @@ const SPANISH: Text = Text {
     everyday: "Se usa al escribir o en otras apps",
     used_by_other_action: "Ya la usas para la otra acción",
     used_by_other_app: "Otra app usa esa combinación",
+    turned_off: "Actívalo en la Configuración de Windows",
     welcome: "PickyZone está en la bandeja. Presiona {keys} para elegir una zona.",
     shortcut_taken: "Otra app usa {keys}. Puedes elegir otro atajo en los ajustes de PickyZone.",
     shortcut_kept: "Otra app usa {keys}. Sigue funcionando {old}.",
@@ -113,6 +116,7 @@ const ENGLISH: Text = Text {
     everyday: "Used for typing or by other apps",
     used_by_other_action: "The other action already uses it",
     used_by_other_app: "Another app uses those keys",
+    turned_off: "Turn it on in Windows Settings",
     welcome: "PickyZone is in the tray. Press {keys} to choose a zone.",
     shortcut_taken:
         "Another app uses {keys}. You can choose another shortcut in the settings of PickyZone.",

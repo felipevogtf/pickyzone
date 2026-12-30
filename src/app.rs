@@ -255,11 +255,17 @@ impl App {
                     eprintln!("could not open the settings: {error}");
                 }
             }
-            tray::Command::ToggleAutostart => {
-                if let Err(error) = autostart::set(!autostart::is_enabled()) {
+            tray::Command::ToggleAutostart => match autostart::set(!autostart::is_enabled()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let strings = text::strings();
+                    let name = strings.start_with_windows;
+                    self.notify(&format!("{name}: {}", strings.turned_off));
+                }
+                Err(error) => {
                     eprintln!("could not change whether it starts with Windows: {error}");
                 }
-            }
+            },
             tray::Command::Exit => self.exit(),
         }
     }

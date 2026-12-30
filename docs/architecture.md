@@ -34,6 +34,15 @@ In the registry, under `HKCU\Software\PickyZone`: the two shortcuts, the languag
 
 Starting with Windows is the value `PickyZone` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
+## The copy from Microsoft Store
+
+`scripts/msix.ps1` packs the same program with `msix/AppxManifest.xml`. Two things change when it runs from that package:
+
+- Starting with Windows is the startup task `PickyZone` of the manifest, because Windows ignores the `Run` key of a package. Once the user turns it off in Windows, the app cannot turn it on again: the settings say so.
+- Windows keeps what it writes to the registry apart, and deletes it with the package. Until it saves a setting of its own, it reads the one of the copy of the installer, if there is any.
+
+Only one of the two copies can run at a time. If both start with Windows, the second one to start leaves quietly when it is the one from the Store; the other one cannot tell, and opens the selector.
+
 ## Accent color
 
 The app follows the accent of Windows. Over a card, a gray or black accent becomes a gray that can be read in light and dark. Over the screen it becomes blue, because the border turns gray to say that sharing is paused.
