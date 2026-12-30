@@ -1,4 +1,4 @@
-# Draws assets\icon.ico: someone peeking out, between the corners of a selection.
+# Draws assets\icon.ico: a monitor that looks at one side of itself.
 Add-Type -AssemblyName System.Drawing
 
 function New-Picture([int]$size) {
@@ -7,50 +7,37 @@ function New-Picture([int]$size) {
     $paint.SmoothingMode = 'AntiAlias'
     $paint.PixelOffsetMode = 'HighQuality'
 
-    # Designed in a square of 1024, and fitted to whole pixels: the small ones would be blurry otherwise.
-    $scale = $size / 1024
-    $stroke = [Math]::Max(1, [Math]::Round(60 * $scale))
-    $edge = [Math]::Round(66 * $scale)
-    $arm = [Math]::Round(250 * $scale)
-    $round = [Math]::Round(220 * $scale)
-    $left = [Math]::Round(232 * $scale)
-    $top = [Math]::Round(248 * $scale)
-    $bottom = [Math]::Round(792 * $scale)
-    $eye = [Math]::Max(2, [Math]::Round(120 * $scale))
-    $eyeLeft = $size / 2 - $eye - [Math]::Max(2, [Math]::Round(80 * $scale)) / 2
-    $eyeTop = [Math]::Floor(476 * $scale)
-
-    $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(0, 120, 212), $stroke)
-    # Round ends need more than one pixel.
-    if ($stroke -gt 1) { $pen.StartCap = $pen.EndCap = 'Round' }
-    $near = $edge + $stroke / 2
-    $corner = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $corner.AddLine($near, $edge + $arm, $near, $near + $round / 2)
-    $corner.AddArc($near, $near, $round, $round, 180, 90)
-    $corner.AddLine($near + $round / 2, $near, $edge + $arm, $near)
-    foreach ($flip in @(1, 1), @(-1, 1), @(1, -1), @(-1, -1)) {
-        $paint.ResetTransform()
-        $paint.TranslateTransform($size / 2, $size / 2)
-        $paint.ScaleTransform($flip[0], $flip[1])
-        $paint.TranslateTransform(-$size / 2, -$size / 2)
-        $paint.DrawPath($pen, $corner)
-    }
-    $paint.ResetTransform()
-
-    $width = $size - 2 * $left
-    $body = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $body.AddArc($left, $top, $width, $width, 180, 180)
-    $body.AddLine($left + $width, $bottom, $left, $bottom)
-    $body.CloseFigure()
-    $paint.FillPath([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(77, 184, 255)), $body)
-
-    $dark = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(15, 43, 70))
-    foreach ($x in $eyeLeft, ($size - $eyeLeft - $eye)) {
-        if ($eye -lt 3) {
-            $paint.FillRectangle($dark, $x, $eyeTop, $eye, $eye)
-        } else {
-            $paint.FillEllipse($dark, $x, $eyeTop, $eye, $eye)
+    # Designed in a square of 16, and fitted to whole pixels: the small ones would be blurry otherwise.
+    $scale = $size / 16
+    function Get-Pixels([double]$units) { [Math]::Round($units * $scale, [MidpointRounding]::AwayFromZero) }
+    function Add-Box([string]$color, [double]$x, [double]$y, [double]$width, [double]$height, [double]$radius) {
+        $brush = [System.Drawing.SolidBrush]::new([System.Drawing.ColorTranslator]::FromHtml($color))
+        if ($radius -lt 1) {
+            $paint.FillRectangle($brush, $x, $y, $width, $height)
+            return
         }
+        $round = 2 * $radius
+        $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
+        $path.AddArc($x, $y, $round, $round, 180, 90)
+        $path.AddArc($x + $width - $round, $y, $round, $round, 270, 90)
+        $path.AddArc($x + $width - $round, $y + $height - $round, $round, $round, 0, 90)
+        $path.AddArc($x, $y + $height - $round, $round, $round, 90, 90)
+        $path.CloseFigure()
+        $paint.FillPath($brush, $path)
+    }
+
+    $screen = Get-Pixels 13
+    $base = Get-Pixels 14
+    $neck = Get-Pixels 6
+    $foot = Get-Pixels 3
+    Add-Box '#0078d4' $neck ($screen - 1) ($size - 2 * $neck) ($base - $screen + 2) 0
+    Add-Box '#0078d4' $foot $base ($size - 2 * $foot) ($size - $base) (0.8 * $scale)
+    Add-Box '#4db8ff' 0 0 $size $screen (3 * $scale)
+    $eye = Get-Pixels 2
+    # Round eyes need more than two pixels.
+    $round = if ($eye -gt 2) { $eye / 2 } else { 0 }
+    foreach ($x in 7, 12) {
+        Add-Box '#0f2b46' (Get-Pixels $x) (Get-Pixels 4) $eye (Get-Pixels 4) $round
     }
 
     $paint.Dispose()
