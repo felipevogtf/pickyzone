@@ -33,6 +33,8 @@ pub struct Text {
     pub press_keys: &'static str,
     /// Why a combination was not saved.
     pub needs_modifier: &'static str,
+    /// The combination is typed or used in every app.
+    pub everyday: &'static str,
     pub used_by_other_action: &'static str,
     pub used_by_other_app: &'static str,
     /// In these, `{keys}` is a shortcut.
@@ -69,6 +71,7 @@ const SPANISH: Text = Text {
     cancel: "Cancelar",
     press_keys: "Presiona la combinación…",
     needs_modifier: "Usa Ctrl, Alt o Win con otra tecla",
+    everyday: "Se usa al escribir o en otras apps",
     used_by_other_action: "Ya la usas para la otra acción",
     used_by_other_app: "Otra app usa esa combinación",
     welcome: "PickyZone está en la bandeja. Presiona {keys} para elegir una zona.",
@@ -103,6 +106,7 @@ const ENGLISH: Text = Text {
     cancel: "Cancel",
     press_keys: "Press the keys…",
     needs_modifier: "Use Ctrl, Alt or Win plus a key",
+    everyday: "Used for typing or by other apps",
     used_by_other_action: "The other action already uses it",
     used_by_other_app: "Another app uses those keys",
     welcome: "PickyZone is in the tray. Press {keys} to choose a zone.",
@@ -115,7 +119,7 @@ const ENGLISH: Text = Text {
     monitor_changed: "Sharing stopped because the monitor changed.",
 };
 
-/// The language of the settings, read once.
+/// The language of the settings, read again only after `reload`.
 static CHOSEN: Mutex<Option<Language>> = Mutex::new(None);
 
 pub fn strings() -> &'static Text {

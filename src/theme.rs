@@ -54,7 +54,7 @@ impl Theme {
     }
 
     /// With the accent of Windows, in light or dark.
-    pub fn new(dark: bool) -> Self {
+    fn new(dark: bool) -> Self {
         let system = system_color(UIColorType::Accent).unwrap_or_else(|error| {
             eprintln!("could not read the accent color: {error}");
             WINDOWS_BLUE

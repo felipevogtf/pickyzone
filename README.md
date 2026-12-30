@@ -17,7 +17,7 @@ It stays in the tray. Running it again while it is open opens the selector.
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Open the zone selector, or close it. Sharing goes on meanwhile |
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | Pause or go on. While paused, the others see the last picture |
 
-Both shortcuts can be changed in the settings. What is already being shared keeps the pause shortcut it started with.
+Both shortcuts can be changed in the settings.
 
 In the selector:
 
@@ -33,7 +33,7 @@ While sharing, a border and three buttons (pause, change zone, stop) surround th
 
 Choosing a zone while paused ends the pause. Monitors turned to portrait in Windows cannot be shared yet.
 
-In the call, share the window **Zona compartida** (**Shared zone** when Windows is not in Spanish).
+In the call, share the window **Zona compartida** (**Shared zone** in English).
 
 ## Tray icon
 
@@ -56,7 +56,7 @@ A click opens the selector. A right click (or the menu key) opens the menu:
 | Start with Windows | A switch |
 | Language | Automatic (the one of Windows), Español or English |
 
-Changes are saved at once. A combination that another app or the other action already has is refused, and the row says why. The panel closes with <kbd>Esc</kbd> or by clicking elsewhere, and works with the keyboard: <kbd>Tab</kbd> or the arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to activate. Screen readers do not read it yet.
+Changes are saved at once. A combination that another app or the other action already has is refused, and the row says why. So are those that write a character with <kbd>AltGr</kbd>, or that every app uses, such as <kbd>Ctrl</kbd> + <kbd>C</kbd>. The window being shared keeps its title until the next time. The panel closes with <kbd>Esc</kbd> or by clicking elsewhere, and works with the keyboard: <kbd>Tab</kbd> or the arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to activate. Screen readers do not read it yet.
 
 While it waits for a combination, a low-level keyboard hook keeps the keys from Windows and from the shortcuts of this program. It exists only then, and only takes what is typed while the panel has the keyboard.
 

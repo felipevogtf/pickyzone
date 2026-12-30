@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::Threading::DETACHED_PROCESS;
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
+use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, KillTimer, PostQuitMessage, RegisterWindowMessageW, SetTimer, WM_APP,
     WM_CLOSE, WM_HOTKEY, WM_TIMER,
@@ -95,9 +95,10 @@ pub fn report(problem: u32) {
     window::post_to(CLASS, problem);
 }
 
-/// Tells the resident that the settings changed.
+/// Tells the resident, and the session if there is one, that the settings changed.
 pub fn settings_changed() {
     window::post_to(CLASS, SETTINGS_CHANGED);
+    session::settings_changed();
 }
 
 impl App {
@@ -115,9 +116,8 @@ impl App {
 
     /// Each shortcut has an id of its own, so the new one can be taken before the old one is let go.
     fn register(&self, shortcut: Shortcut) -> bool {
-        let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
-        let key = shortcut.key().0.into();
-        unsafe { RegisterHotKey(Some(self.window), id(shortcut), modifiers, key) }
+        shortcut
+            .register(self.window, id(shortcut))
             .map_err(|error| eprintln!("another app uses {}: {error}", shortcut.name()))
             .is_ok()
     }

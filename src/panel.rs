@@ -13,11 +13,11 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent,
-    UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-    TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LMENU,
-    VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, TME_LEAVE, TRACKMOUSEEVENT,
+    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CheckMenuRadioItem, CreatePopupMenu, DestroyMenu,
@@ -46,7 +46,7 @@ const CLASS: &str = "PickyZoneSettings";
 /// The panel was opened again.
 const SHOW: u32 = WM_APP + 1;
 /// The keys typed while recording: the modifiers in `WPARAM`, the key in `LPARAM`. Esc alone cancels.
-pub const RECORDED: u32 = WM_APP + 2;
+const RECORDED: u32 = WM_APP + 2;
 /// The keys that were kept from Windows are up again.
 const RELEASED: u32 = WM_APP + 3;
 
@@ -77,7 +77,7 @@ const LABEL: f32 = 50.0;
 
 pub fn run() -> Result<()> {
     let monitor = Monitor::under_cursor()?;
-    let panel = open(Theme::current(), monitor.scale())?;
+    let panel = open(monitor)?;
     unsafe {
         let _ = ShowWindow(panel.handle(), SW_SHOW);
         if !SetForegroundWindow(panel.handle()).as_bool() {
@@ -95,9 +95,10 @@ pub fn activate_running() {
     }
 }
 
-/// Hidden, at the bottom right of the monitor under the pointer. Closing it posts `WM_QUIT`.
-pub fn open(theme: Theme, scale: f32) -> Result<Window<Panel>> {
-    let area = Monitor::under_cursor()?.work_area()?;
+/// Hidden, at the bottom right of `monitor`. Closing it posts `WM_QUIT`.
+fn open(monitor: Monitor) -> Result<Window<Panel>> {
+    let (theme, scale) = (Theme::current(), monitor.scale());
+    let area = monitor.work_area()?;
     let layout = Layout::new(scale);
     let bounds = Region {
         x: area.x + area.width - layout.width - px(GAP, scale),
@@ -203,6 +204,7 @@ fn next_focus(focus: Option<usize>, back: bool) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Problem {
     NeedsModifier,
+    Everyday,
     UsedByOtherAction,
     UsedByOtherApp,
 }
@@ -217,6 +219,7 @@ fn judge(
         None => Err(Problem::NeedsModifier),
         Some(shortcut) if shortcut == current => Ok(None),
         Some(shortcut) if shortcut == other => Err(Problem::UsedByOtherAction),
+        Some(shortcut) if shortcut.is_everyday() => Err(Problem::Everyday),
         Some(shortcut) => Ok(Some(shortcut)),
     }
 }
@@ -274,6 +277,11 @@ impl Recorder {
             .filter_map(|code| modifier(VIRTUAL_KEY(code.into())))
             .fold(HOT_KEY_MODIFIERS(0), |all, one| all | one);
         (true, Some((modifiers, key)))
+    }
+
+    /// Windows saw it going down after all, so it has to see it going up.
+    fn let_through(&mut self, key: VIRTUAL_KEY) {
+        self.swallowed[usize::from(key.0 as u8)] = false;
     }
 
     /// Nothing else to keep from Windows.
@@ -344,6 +352,7 @@ fn swallow(key: VIRTUAL_KEY, down: bool) -> bool {
         };
         // Never what is typed somewhere else, even before the panel hears that it lost the keyboard.
         if down && unsafe { GetForegroundWindow() } != *panel {
+            recorder.let_through(key);
             return false;
         }
         let (swallow, recorded) = recorder.key(key, down);
@@ -374,7 +383,7 @@ fn start_timer(panel: HWND) {
     }
 }
 
-pub struct Panel {
+struct Panel {
     window: HWND,
     canvas: Canvas,
     theme: Theme,
@@ -447,13 +456,8 @@ impl Panel {
                 paint.fill(language, 4.0 * scale, color);
             }
             // Glyphs of Segoe Fluent Icons: crop, pause, power, globe.
-            let labels = [
-                ("\u{E7A8}", strings.choose_zone),
-                ("\u{E769}", strings.pause),
-                ("\u{E7E8}", strings.start_with_windows),
-                ("\u{E774}", strings.language),
-            ];
-            for (item, (glyph, label)) in labels.into_iter().enumerate() {
+            let glyphs = ["\u{E7A8}", "\u{E769}", "\u{E7E8}", "\u{E774}"];
+            for (item, glyph) in glyphs.into_iter().enumerate() {
                 let row = self.layout.rows[item];
                 let icon = Region {
                     x: row.x + px(16.0, scale),
@@ -469,6 +473,7 @@ impl Panel {
                 match item {
                     ZONE | PAUSE => self.draw_shortcut(paint, item, area)?,
                     AUTOSTART => {
+                        let label = strings.start_with_windows;
                         paint.text_left(label, area, 14.0 * scale, theme.text)?;
                         self.draw_switch(paint);
                     }
@@ -477,7 +482,7 @@ impl Panel {
                             width: px(140.0, scale),
                             ..area
                         };
-                        paint.text_left(label, area, 14.0 * scale, theme.text)?;
+                        paint.text_left(strings.language, area, 14.0 * scale, theme.text)?;
                         self.draw_language(paint)?;
                     }
                 }
@@ -533,6 +538,7 @@ impl Panel {
             Some((_, problem)) => {
                 let message = match problem {
                     Problem::NeedsModifier => strings.needs_modifier,
+                    Problem::Everyday => strings.everyday,
                     Problem::UsedByOtherAction => strings.used_by_other_action,
                     Problem::UsedByOtherApp => strings.used_by_other_app,
                 };
@@ -632,12 +638,14 @@ impl Panel {
     }
 
     fn activate(&mut self, item: usize) {
-        let again = self.recording == Some(item);
-        self.stop_recording();
         self.problem = None;
+        if self.recording == Some(item) {
+            self.cancel_recording();
+            return self.redraw();
+        }
+        self.stop_recording();
         match item {
-            ZONE | PAUSE if !again => self.record(item),
-            ZONE | PAUSE => {}
+            ZONE | PAUSE => self.record(item),
             AUTOSTART => self.toggle_autostart(),
             _ => self.wants_menu = true,
         }
@@ -652,6 +660,20 @@ impl Panel {
                 start_timer(self.window);
             }
             Err(error) => eprintln!("could not listen to the keyboard: {error}"),
+        }
+    }
+
+    /// Lets go of the keyboard when the keys are up: a Win that is still down would open the Start menu.
+    fn cancel_recording(&mut self) {
+        self.recording = None;
+        let over = LISTENING.with_borrow_mut(|listening| {
+            listening.as_mut().is_none_or(|(_, recorder)| {
+                recorder.done = true;
+                recorder.is_over()
+            })
+        });
+        if over {
+            self.stop_recording();
         }
     }
 
@@ -686,6 +708,8 @@ impl Panel {
             (pause, zone)
         };
         let Some(shortcut) = judge(typed, current, other)? else {
+            // It may not be working, if another app had it before.
+            app::settings_changed();
             return Ok(());
         };
         if !self.is_free(shortcut) {
@@ -703,9 +727,7 @@ impl Panel {
     }
 
     fn is_free(&self, shortcut: Shortcut) -> bool {
-        let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
-        let key = shortcut.key().0.into();
-        if unsafe { RegisterHotKey(Some(self.window), PROBE, modifiers, key) }.is_err() {
+        if shortcut.register(self.window, PROBE).is_err() {
             return false;
         }
         if let Err(error) = unsafe { UnregisterHotKey(Some(self.window), PROBE) } {
@@ -741,7 +763,7 @@ impl Panel {
         // A message goes away with whatever the user does next.
         self.problem = None;
         match key {
-            VK_ESCAPE if self.recording.is_some() => self.stop_recording(),
+            VK_ESCAPE if self.recording.is_some() => self.cancel_recording(),
             VK_ESCAPE => return self.close(),
             VK_TAB => {
                 let back = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
@@ -1064,7 +1086,9 @@ mod tests {
     #[test]
     fn saves_only_a_new_and_valid_shortcut() {
         let (zone, pause) = (Shortcut::ZONE_DEFAULT, Shortcut::PAUSE_DEFAULT);
-        let other = Shortcut::new(MOD_ALT, VK_K).expect("valid");
+        let other = Shortcut::new(MOD_WIN | MOD_ALT, VK_K).expect("valid");
+        let copy = Shortcut::new(MOD_CONTROL, VIRTUAL_KEY(b'C'.into())).expect("valid");
+        assert_eq!(judge(Some(copy), zone, pause), Err(Problem::Everyday));
         assert_eq!(judge(None, zone, pause), Err(Problem::NeedsModifier));
         assert_eq!(judge(Some(zone), zone, pause), Ok(None));
         assert_eq!(

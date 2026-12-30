@@ -2,7 +2,7 @@
 
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_NOREPEAT};
+use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
 use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, PostQuitMessage, SetTimer, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_TIMER,
 };
@@ -18,7 +18,7 @@ use crate::selector::Selector;
 use crate::settings::{self, Shortcut};
 use crate::sharing::Sharing;
 use crate::theme::{Color, Theme, PAUSED};
-use crate::{app, instance_name, window};
+use crate::{app, instance_name, text, window};
 
 /// Starts this program as a session.
 pub const ARGUMENT: &str = "--session";
@@ -36,6 +36,7 @@ pub const STOP: u32 = WM_APP + 4;
 pub const PAUSE: u32 = WM_APP + 5;
 /// `WM_DISPLAYCHANGE` is sent, maybe in the middle of another window's message: handled from the queue instead.
 const DISPLAYS_CHANGED: u32 = WM_APP + 6;
+const SETTINGS_CHANGED: u32 = WM_APP + 7;
 
 struct Session {
     window: HWND,
@@ -47,7 +48,7 @@ struct Session {
     frame: Option<Frame>,
     pill: Option<Pill>,
     sharing: Option<Sharing>,
-    /// The one for the pause, chosen when it started. `None` while it does not work.
+    /// The one for the pause. `None` while it does not work.
     pause_shortcut: Option<Shortcut>,
 }
 
@@ -59,6 +60,10 @@ pub fn wake() -> bool {
 /// Asks the open session to end. False if there is none.
 pub fn close() -> bool {
     window::post_to(CLASS, WM_CLOSE)
+}
+
+pub fn settings_changed() {
+    window::post_to(CLASS, SETTINGS_CHANGED);
 }
 
 pub fn is_open() -> bool {
@@ -91,9 +96,7 @@ pub fn run() -> Result<()> {
 /// Only while sharing, so other apps can use it the rest of the time. `None` if one of them has it.
 fn register_pause(window: HWND) -> Option<Shortcut> {
     let shortcut = settings::pause_shortcut();
-    let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
-    let key = shortcut.key().0.into();
-    if let Err(error) = unsafe { RegisterHotKey(Some(window), PAUSE_SHORTCUT, modifiers, key) } {
+    if let Err(error) = shortcut.register(window, PAUSE_SHORTCUT) {
         eprintln!("another app uses {}: {error}", shortcut.name());
         app::report(app::PAUSE_TAKEN);
         return None;
@@ -229,6 +232,20 @@ impl Session {
         }
     }
 
+    fn read_settings(&mut self) {
+        text::reload();
+        if self.sharing.is_none() {
+            return;
+        }
+        if self.pause_shortcut != Some(settings::pause_shortcut()) {
+            // Fails when it was not registered.
+            let _ = unsafe { UnregisterHotKey(Some(self.window), PAUSE_SHORTCUT) };
+            self.pause_shortcut = register_pause(self.window);
+        }
+        // The labels of the buttons say both.
+        self.decorate(false);
+    }
+
     fn border_color(&self, paused: bool) -> Color {
         if paused {
             PAUSED
@@ -291,6 +308,7 @@ impl window::Handler for Session {
             STOP | WM_CLOSE => quit(),
             WM_DISPLAYCHANGE => window::notify(self.window, DISPLAYS_CHANGED, self.window),
             DISPLAYS_CHANGED => self.displays_changed(),
+            SETTINGS_CHANGED => self.read_settings(),
             _ => return false,
         }
         true

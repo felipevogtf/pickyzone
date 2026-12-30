@@ -1,16 +1,18 @@
 //! What is remembered between runs, in the registry. Whatever is missing or makes no sense means the default.
 
 use windows::core::{Result, HSTRING, PCWSTR};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_BINARY, REG_DWORD,
     REG_ROUTINE_FLAGS, REG_VALUE_TYPE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyNameTextW, MapVirtualKeyW, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC_EX, MOD_ALT, MOD_CONTROL,
-    MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_BROWSER_BACK, VK_CONTROL, VK_DELETE,
-    VK_DIVIDE, VK_DOWN, VK_END, VK_F1, VK_F24, VK_HOME, VK_INSERT, VK_LAUNCH_APP2, VK_LEFT,
-    VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK, VK_PAUSE, VK_PRIOR, VK_RIGHT, VK_RMENU,
-    VK_RWIN, VK_SHIFT, VK_SNAPSHOT, VK_UP,
+    GetKeyNameTextW, GetKeyboardLayout, MapVirtualKeyExW, MapVirtualKeyW, RegisterHotKey,
+    ToUnicodeEx, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MAPVK_VK_TO_VSC_EX, MOD_ALT, MOD_CONTROL,
+    MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_BROWSER_BACK, VK_CONTROL,
+    VK_DELETE, VK_DIVIDE, VK_DOWN, VK_END, VK_F1, VK_F24, VK_F4, VK_HOME, VK_INSERT,
+    VK_LAUNCH_APP2, VK_LCONTROL, VK_LEFT, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK,
+    VK_PAUSE, VK_PRIOR, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SNAPSHOT, VK_UP,
 };
 
 use crate::instance_name;
@@ -65,6 +67,51 @@ impl Shortcut {
 
     pub fn key(self) -> VIRTUAL_KEY {
         self.key
+    }
+
+    /// Fails if another app, or another window of this one, has it.
+    pub fn register(self, window: HWND, id: i32) -> Result<()> {
+        let modifiers = self.modifiers | MOD_NOREPEAT;
+        unsafe { RegisterHotKey(Some(window), id, modifiers, self.key.0.into()) }
+    }
+
+    /// Whether taking it from every app would get in the way: copying, closing a window or writing a letter.
+    pub fn is_everyday(self) -> bool {
+        let function = (VK_F1.0..=VK_F24.0).contains(&self.key.0);
+        let one = self.modifiers == MOD_CONTROL || self.modifiers == MOD_ALT;
+        one && (!function || self.key == VK_F4) || self.writes()
+    }
+
+    /// AltGr is Ctrl and Alt for Windows: in many layouts it writes characters such as `@` or `ñ`.
+    fn writes(self) -> bool {
+        const KEEP_KEYBOARD_STATE: u32 = 4;
+        const DOWN: u8 = 0x80;
+        if self.modifiers.0 & !MOD_SHIFT.0 != MOD_CONTROL.0 | MOD_ALT.0 {
+            return false;
+        }
+        let mut state = [0; 256];
+        for key in [VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU] {
+            state[usize::from(key.0)] = DOWN;
+        }
+        if self.modifiers.0 & MOD_SHIFT.0 != 0 {
+            state[usize::from(VK_SHIFT.0)] = DOWN;
+        }
+        let mut written = [0; 8];
+        let count = unsafe {
+            let layout = GetKeyboardLayout(0);
+            let key = u32::from(self.key.0);
+            let scan = MapVirtualKeyExW(key, MAPVK_VK_TO_VSC, Some(layout));
+            ToUnicodeEx(
+                key,
+                scan,
+                &state,
+                &mut written,
+                KEEP_KEYBOARD_STATE,
+                Some(layout),
+            )
+        };
+        // Negative for an accent that waits for its letter.
+        count < 0 || count > 0 && written[0] >= u16::from(b' ')
     }
 
     /// As it is shown, such as "Win+Shift+Z".
@@ -430,6 +477,25 @@ mod tests {
         }
         for modifiers in [MOD_CONTROL.0, MOD_ALT.0, MOD_WIN.0] {
             assert!(shortcut(modifiers, z).is_some(), "{modifiers:#x}");
+        }
+    }
+
+    #[test]
+    fn everyday_combinations_are_told_apart() {
+        let f = |number: u16| VK_F1.0 + number - 1;
+        let (c, z) = (u16::from(b'C'), u16::from(b'Z'));
+        let (win_shift, ctrl_shift) = (MOD_WIN.0 | MOD_SHIFT.0, MOD_CONTROL.0 | MOD_SHIFT.0);
+        for (modifiers, key, everyday) in [
+            (MOD_CONTROL.0, c, true),
+            (MOD_ALT.0, c, true),
+            (MOD_ALT.0, f(4), true),
+            (MOD_CONTROL.0, f(9), false),
+            (MOD_ALT.0, f(9), false),
+            (win_shift, z, false),
+            (ctrl_shift, z, false),
+        ] {
+            let shortcut = shortcut(modifiers, key).expect("valid");
+            assert_eq!(shortcut.is_everyday(), everyday, "{}", shortcut.name());
         }
     }
 
