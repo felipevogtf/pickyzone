@@ -47,7 +47,7 @@ const SHOW: u32 = WM_APP + 1;
 const RECORDED: u32 = WM_APP + 2;
 /// The keys that were kept from Windows are up again.
 const RELEASED: u32 = WM_APP + 3;
-/// `WM_SETTINGCHANGE` is sent, maybe in the middle of another message: handled from the queue instead.
+/// `WM_SETTINGCHANGE` is sent to every window in turn: handled from the queue, so the next ones do not wait.
 const THEME_CHANGED: u32 = WM_APP + 4;
 
 /// Without a key for this long, the keyboard is let go.
@@ -106,7 +106,8 @@ fn open(monitor: Monitor) -> Result<Window<Panel>> {
     let layout = Layout::new(scale);
     let bounds = Region {
         x: area.x + area.width - layout.width - px(GAP, scale),
-        y: area.y + area.height - layout.height - px(GAP, scale),
+        // On a small screen, the empty end is what gets cut.
+        y: (area.y + area.height - layout.height - px(GAP, scale)).max(area.y),
         width: layout.width,
         height: layout.height,
     };
@@ -490,6 +491,9 @@ impl Panel {
         if self.hovered == Some(item) {
             let color = if self.pressed == self.hovered {
                 self.theme.pressed
+            } else if self.view == View::Language && item == BACK {
+                // Over the background, where `hover` can hardly be told apart.
+                self.theme.card
             } else {
                 self.theme.hover
             };
@@ -898,6 +902,8 @@ impl Panel {
         self.problem = None;
         match key {
             VK_ESCAPE if self.recording.is_some() => self.cancel_recording(),
+            // Holding it goes back once, without closing the panel too.
+            VK_ESCAPE if repeated => {}
             VK_ESCAPE if self.view == View::Language => {
                 // With the keyboard, even if the pointer opened the view.
                 self.focus = Some(BACK);
@@ -1076,13 +1082,15 @@ mod tests {
 
     #[test]
     fn the_focus_goes_around_both_ways() {
-        let mut focus = None;
-        for item in [ZONE, PAUSE, AUTOSTART, LANGUAGE, ZONE] {
-            focus = Some(next_focus(focus, false, ITEMS));
-            assert_eq!(focus, Some(item));
+        for items in [ITEMS, CHOICES, 3] {
+            let mut focus = None;
+            for item in (0..items).chain([0]) {
+                focus = Some(next_focus(focus, false, items));
+                assert_eq!(focus, Some(item));
+            }
+            assert_eq!(next_focus(focus, true, items), items - 1);
+            assert_eq!(next_focus(None, true, items), items - 1);
         }
-        assert_eq!(next_focus(focus, true, ITEMS), LANGUAGE);
-        assert_eq!(next_focus(None, true, ITEMS), LANGUAGE);
     }
 
     fn down(recorder: &mut Recorder, key: VIRTUAL_KEY) -> bool {
