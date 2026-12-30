@@ -1,13 +1,10 @@
 //! The process that shares. It ends when the sharing does, and with it goes all the graphics memory.
 
-use windows::core::{w, Result, PCWSTR};
+use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_NOREPEAT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, KillTimer, PostMessageW,
-    PostQuitMessage, SetTimer, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_TIMER,
+    KillTimer, PostQuitMessage, SetTimer, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_TIMER,
 };
 
 use crate::canvas::{px, Graphics, FADE_MILLISECONDS};
@@ -17,14 +14,15 @@ use crate::monitor::Monitor;
 use crate::pill::Pill;
 use crate::region::Region;
 use crate::selector::Selector;
+use crate::settings::{self, Shortcut};
 use crate::sharing::Sharing;
 use crate::theme::{Color, Theme, PAUSED};
-use crate::window;
+use crate::{app, instance_name, window};
 
 /// Starts this program as a session.
 pub const ARGUMENT: &str = "--session";
 
-const CLASS: PCWSTR = w!("ShareZoneSession");
+const CLASS: &str = "ShareZoneSession";
 const PAUSE_SHORTCUT: i32 = 1;
 const FADE_TIMER: usize = 1;
 
@@ -48,25 +46,23 @@ struct Session {
     frame: Option<Frame>,
     pill: Option<Pill>,
     sharing: Option<Sharing>,
+    /// The one chosen when it started.
+    shortcut: Shortcut,
 }
 
 /// Tells the open session that the shortcut was pressed. False if there is none.
 pub fn wake() -> bool {
-    unsafe {
-        let Ok(session) = FindWindowW(CLASS, None) else {
-            return false;
-        };
-        let mut process = 0;
-        GetWindowThreadProcessId(session, Some(&mut process));
-        if let Err(error) = AllowSetForegroundWindow(process) {
-            eprintln!("the session may stay without the keyboard: {error}");
-        }
-        PostMessageW(Some(session), WAKE, WPARAM(0), LPARAM(0)).is_ok()
-    }
+    window::post_to(CLASS, WAKE)
+}
+
+/// Asks the open session, if any, to end.
+pub fn close() {
+    window::post_to(CLASS, WM_CLOSE);
 }
 
 pub fn run() -> Result<()> {
-    window::run(CLASS, |window| {
+    let class = instance_name(CLASS);
+    let ran = window::run(PCWSTR(class.as_ptr()), |window| {
         let mut session = Session {
             window,
             theme: Theme::current(),
@@ -76,19 +72,24 @@ pub fn run() -> Result<()> {
             frame: None,
             pill: None,
             sharing: None,
+            shortcut: settings::shortcut(),
         };
         session.open_selector()?;
         Ok(session)
-    })
+    });
+    if ran.is_err() {
+        app::report_failure();
+    }
+    ran
 }
 
 /// Only while sharing, so other apps can use it the rest of the time.
-fn register_shortcut(window: HWND) {
-    let modifiers = MOD_WIN | MOD_SHIFT | MOD_NOREPEAT;
+fn register_shortcut(window: HWND, shortcut: Shortcut) {
+    let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
     if let Err(error) =
         unsafe { RegisterHotKey(Some(window), PAUSE_SHORTCUT, modifiers, b'X'.into()) }
     {
-        eprintln!("another app uses Win + Shift + X: {error}");
+        eprintln!("another app uses {}: {error}", shortcut.pause_keys());
     }
 }
 
@@ -106,12 +107,16 @@ impl Session {
             .as_ref()
             .filter(|sharing| sharing.monitor().bounds == monitor.bounds)
             .map(Sharing::region);
+        let highlighted = match self.sharing {
+            Some(_) => current,
+            None => settings::last_region(monitor.bounds),
+        };
         self.selector = Some(Selector::open(
             &self.graphics,
             self.theme,
             self.window,
             monitor,
-            current,
+            highlighted,
             self.sharing.is_some(),
         )?);
         Ok(())
@@ -156,9 +161,15 @@ impl Session {
         };
         let monitor = selector.monitor();
         let first = self.sharing.is_none();
+        settings::set_last_region(region, monitor.bounds);
         match self.share(monitor, region) {
             Ok(()) => self.decorate(first),
-            Err(error) => eprintln!("could not share the zone: {error}"),
+            Err(error) => {
+                eprintln!("could not share the zone: {error}");
+                if first {
+                    app::report_failure();
+                }
+            }
         }
         self.close_selector();
     }
@@ -168,14 +179,15 @@ impl Session {
             Some(sharing) => sharing.show(monitor, region),
             None => {
                 self.sharing = Some(Sharing::start(self.window, monitor, region)?);
-                register_shortcut(self.window);
+                register_shortcut(self.window, self.shortcut);
                 Ok(())
             }
         }
     }
 
-    /// Puts the border and the buttons around what is shared now. With `hint`, they say which window to share.
-    fn decorate(&mut self, hint: bool) {
+    /// Puts the border and the buttons around what is shared now. When it has just `started`, and only the first
+    /// time ever, they say which window to share.
+    fn decorate(&mut self, started: bool) {
         // The old ones go first, so there are never two.
         self.frame = None;
         self.pill = None;
@@ -193,10 +205,16 @@ impl Session {
             monitor,
             region,
             paused,
-            hint,
+            self.shortcut,
         )
         .map_err(|error| eprintln!("could not show the buttons: {error}"))
         .ok();
+        if let Some(pill) = &self.pill {
+            if started && !settings::hint_shown() {
+                pill.show_hint();
+                settings::set_hint_shown();
+            }
+        }
     }
 
     fn border_color(&self, paused: bool) -> Color {
@@ -236,7 +254,7 @@ impl Session {
 }
 
 impl window::Handler for Session {
-    fn handle(&mut self, message: u32, _: WPARAM, lparam: LPARAM) -> bool {
+    fn handle(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         match message {
             WM_HOTKEY | PAUSE => self.toggle_pause(),
             WAKE if self.selector.is_some() => self.close_selector(),
@@ -249,7 +267,13 @@ impl window::Handler for Session {
             CHOSEN if self.is_selector(lparam) => self.share_chosen(),
             CANCELLED if self.is_selector(lparam) => self.close_selector(),
             WM_TIMER => self.selector_gone(),
-            STOP | WM_CLOSE | mirror::ENDED => quit(),
+            mirror::ENDED => {
+                if wparam.0 != 0 {
+                    app::report_failure();
+                }
+                quit();
+            }
+            STOP | WM_CLOSE => quit(),
             WM_DISPLAYCHANGE => window::notify(self.window, DISPLAYS_CHANGED, self.window),
             DISPLAYS_CHANGED => self.displays_changed(),
             _ => return false,

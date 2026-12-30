@@ -2,8 +2,8 @@
 
 use std::env;
 
-use sharezone::{app, session};
-use windows::core::{w, Owned, Result};
+use sharezone::{app, instance_name, session};
+use windows::core::{Owned, Result};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
@@ -16,13 +16,17 @@ fn main() -> Result<()> {
 
     let is_session = env::args().any(|argument| argument == session::ARGUMENT);
     let name = if is_session {
-        w!("Local\\ShareZoneSession")
+        instance_name("Local\\ShareZoneSession")
     } else {
-        w!("Local\\ShareZone")
+        instance_name("Local\\ShareZone")
     };
     // One of each at most.
-    let _only_one = unsafe { Owned::new(CreateMutexW(None, false, name)?) };
+    let _only_one = unsafe { Owned::new(CreateMutexW(None, false, &name)?) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // Running the program again is asking for the selector.
+        if !is_session {
+            app::activate_running();
+        }
         return Ok(());
     }
     if is_session {

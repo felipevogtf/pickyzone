@@ -47,7 +47,7 @@ impl Sharing {
             let window = HWND(window as _);
             if let Err(error) = work(window, &received) {
                 eprintln!("the sharing stopped: {error}");
-                mirror::notify_end(HWND(owner as _), window);
+                mirror::notify_end(HWND(owner as _), window, true);
             }
         });
         let sharing = Self {

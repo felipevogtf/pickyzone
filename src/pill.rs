@@ -16,6 +16,7 @@ use crate::canvas::{px, Canvas, Graphics};
 use crate::monitor::Monitor;
 use crate::region::Region;
 use crate::session;
+use crate::settings::Shortcut;
 use crate::text;
 use crate::theme::{Theme, DANGER, DANGER_PRESSED, WHITE};
 use crate::window::{self, exclude_from_capture, Handler, Window};
@@ -43,8 +44,8 @@ pub struct Pill {
 }
 
 impl Pill {
-    /// Next to `region`. `owner` gets the messages of `session` when a button is clicked. With `hint`, it says
-    /// for a while which window to share.
+    /// Next to `region`. `owner` gets the messages of `session` when a button is clicked. The labels name the keys
+    /// of `shortcut`.
     pub fn open(
         graphics: &Graphics,
         theme: Theme,
@@ -52,7 +53,7 @@ impl Pill {
         monitor: Monitor,
         region: Region,
         paused: bool,
-        hint: bool,
+        shortcut: Shortcut,
     ) -> Result<Self> {
         let scale = monitor.scale();
         let button = px(BUTTON, scale);
@@ -83,20 +84,23 @@ impl Pill {
                 hovered: None,
                 pressed: None,
                 label: None,
+                shortcut,
             };
             pill.draw()?;
             Ok(pill)
         })?;
         let _ = unsafe { ShowWindow(window.handle(), SW_SHOWNOACTIVATE) };
-        if hint {
-            let mut pill = window.handler().borrow_mut();
-            pill.show_label(bounds, text::strings().share_hint);
-            if unsafe { SetTimer(Some(window.handle()), HINT_TIMER, HINT_MILLISECONDS, None) } == 0
-            {
-                eprintln!("the hint will stay until the pointer visits the buttons");
-            }
-        }
         Ok(Self { window })
+    }
+
+    /// Says for a while which window to share.
+    pub fn show_hint(&self) {
+        let mut pill = self.window.handler().borrow_mut();
+        let bounds = pill.bounds;
+        pill.show_label(bounds, text::strings().share_hint);
+        if unsafe { SetTimer(Some(pill.window), HINT_TIMER, HINT_MILLISECONDS, None) } == 0 {
+            eprintln!("the hint will stay until the pointer visits the buttons");
+        }
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -124,6 +128,7 @@ struct Buttons {
     hovered: Option<usize>,
     pressed: Option<usize>,
     label: Option<Label>,
+    shortcut: Shortcut,
 }
 
 impl Buttons {
@@ -191,10 +196,10 @@ impl Buttons {
     fn explain(&mut self, index: usize) {
         let strings = text::strings();
         let explanation = match index {
-            PAUSE if self.paused => strings.resume,
-            PAUSE => strings.pause,
-            CHANGE_ZONE => strings.change_zone,
-            _ => strings.stop,
+            PAUSE if self.paused => format!("{}  {}", strings.resume, self.shortcut.pause_keys()),
+            PAUSE => format!("{}  {}", strings.pause, self.shortcut.pause_keys()),
+            CHANGE_ZONE => format!("{}  {}", strings.change_zone, self.shortcut.zone_keys()),
+            _ => strings.stop.to_string(),
         };
         let button = self.buttons[index];
         let beside = Region {
@@ -202,7 +207,7 @@ impl Buttons {
             height: button.height,
             ..self.bounds
         };
-        self.show_label(beside, explanation);
+        self.show_label(beside, &explanation);
     }
 
     fn show_label(&mut self, anchor: Region, text: &str) {

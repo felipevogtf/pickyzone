@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowLongPtrW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowLongPtrW, LoadIconW,
     PostMessageW, RegisterClassW, SetWindowLongPtrW, SetWindowPos, GWLP_USERDATA, HWND_BOTTOM,
     SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOZORDER,
     SWP_SHOWWINDOW, WINDOWPOS, WM_APP, WM_CLOSE, WM_WINDOWPOSCHANGING, WNDCLASSW, WS_EX_APPWINDOW,
@@ -28,7 +28,11 @@ const CLASS: PCWSTR = w!("ShareZoneMirror");
 
 const GAP: i32 = 100;
 
-/// What `owner` gets when the shared window is no longer of use. `LPARAM` says which window.
+/// The id `build.rs` gives the icon.
+pub const ICON_RESOURCE: PCWSTR = PCWSTR(1 as _);
+
+/// What `owner` gets when the shared window is no longer of use. `WPARAM` is 1 if something failed, and
+/// `LPARAM` says which window.
 pub const ENDED: u32 = WM_APP;
 
 /// Lives on the thread that made it, which has to run its messages.
@@ -46,6 +50,8 @@ impl Mirror {
                 lpfnWndProc: Some(on_message),
                 hInstance: instance,
                 lpszClassName: CLASS,
+                // For the taskbar and the pickers of call apps. The examples are built without it.
+                hIcon: LoadIconW(Some(instance), ICON_RESOURCE).unwrap_or_default(),
                 ..Default::default()
             });
             // Call apps only list windows that look like those of an app: visible and with a title.
@@ -99,9 +105,9 @@ impl Mirror {
     }
 }
 
-pub fn notify_end(owner: HWND, window: HWND) {
+pub fn notify_end(owner: HWND, window: HWND, failed: bool) {
     let which = LPARAM(window.0 as isize);
-    if let Err(error) = unsafe { PostMessageW(Some(owner), ENDED, WPARAM(0), which) } {
+    if let Err(error) = unsafe { PostMessageW(Some(owner), ENDED, WPARAM(failed.into()), which) } {
         eprintln!("could not tell that the sharing ended: {error}");
     }
 }
@@ -131,7 +137,7 @@ extern "system" fn on_message(
         // Its owner closes it, once nothing is being copied to it.
         WM_CLOSE => {
             let owner = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) };
-            notify_end(HWND(owner as _), window);
+            notify_end(HWND(owner as _), window, false);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },

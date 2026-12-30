@@ -6,18 +6,28 @@ use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, LoadCursorW, PostMessageW, RegisterClassW, SetWindowDisplayAffinity,
-    SetWindowLongPtrW, GWLP_USERDATA, IDC_ARROW, MSG, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
-    WM_CLOSE, WM_DISPLAYCHANGE, WNDCLASSW, WS_POPUP,
+    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    FindWindowW, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, LoadCursorW,
+    PostMessageW, RegisterClassW, SetWindowDisplayAffinity, SetWindowLongPtrW, GWLP_USERDATA,
+    IDC_ARROW, MSG, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CLOSE, WM_DISPLAYCHANGE, WNDCLASSW,
+    WS_POPUP,
 };
 
+use crate::instance_name;
 use crate::region::Region;
 
 pub trait Handler {
     /// False to let Windows do what it does with that message.
     fn handle(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool;
+
+    /// Asked after each message, and run with the handler free: for what runs its own message loop, such as a
+    /// menu, without losing what arrives meanwhile.
+    fn deferred(&mut self) -> Option<Deferred<Self>> {
+        None
+    }
 }
+
+pub type Deferred<H> = fn(&RefCell<H>, HWND);
 
 /// A window and its handler, closed when dropped. Never drop it from inside its own handler.
 pub struct Window<H: Handler> {
@@ -113,6 +123,21 @@ pub fn notify(owner: HWND, message: u32, from: HWND) {
     }
 }
 
+/// Posts `message` to the window of another process of this program, letting it take the keyboard. False if
+/// there is none.
+pub fn post_to(class: &str, message: u32) -> bool {
+    unsafe {
+        let Ok(window) = FindWindowW(&instance_name(class), None) else {
+            return false;
+        };
+        let mut process = 0;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        // Fails when this process may not take the keyboard either.
+        let _ = AllowSetForegroundWindow(process);
+        PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)).is_ok()
+    }
+}
+
 /// Only who shares sees `window`: it is left out of every capture of the screen.
 pub fn exclude_from_capture(window: HWND) -> Result<()> {
     // So that screenshots can check how it looks.
@@ -131,10 +156,18 @@ extern "system" fn on_message<H: Handler>(
 ) -> LRESULT {
     let handler = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *const RefCell<H>;
     // It is taken when a message arrives in the middle of another one.
-    let handled = match unsafe { handler.as_ref() }.map(RefCell::try_borrow_mut) {
-        Some(Ok(mut handler)) => handler.handle(message, wparam, lparam),
+    let handled = match unsafe { handler.as_ref() }.map(|cell| (cell, cell.try_borrow_mut())) {
+        Some((cell, Ok(mut handler))) => {
+            let handled = handler.handle(message, wparam, lparam);
+            let deferred = handler.deferred();
+            drop(handler);
+            if let Some(run) = deferred {
+                run(cell, window);
+            }
+            handled
+        }
         // These are not sent again, so they wait for their turn.
-        Some(Err(_)) if matches!(message, WM_CLOSE | WM_DISPLAYCHANGE) => unsafe {
+        Some((_, Err(_))) if matches!(message, WM_CLOSE | WM_DISPLAYCHANGE) => unsafe {
             PostMessageW(Some(window), message, wparam, lparam).is_ok()
         },
         _ => false,

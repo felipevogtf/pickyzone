@@ -251,10 +251,10 @@ impl Picker {
                 paint.stroke(button, 4.0 * scale, scale, theme.stroke);
             }
             self.draw_monitor(paint, button, zone);
-            let name = if self.zones.len() == 1 {
-                strings.full_screen
-            } else {
-                strings.zones[index]
+            let name = match self.zones.len() {
+                1 if zone == self.monitor.bounds => strings.whole_screen,
+                1 => strings.widescreen_zone,
+                _ => strings.zones[index],
             };
             let line = |top: f32, height: f32| Region {
                 y: button.y + px(top, scale),

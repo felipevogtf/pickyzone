@@ -6,7 +6,9 @@ pub struct Text {
     /// The title of the window people pick in their call.
     pub shared_window: &'static str,
     pub zones: [&'static str; 3],
-    pub full_screen: &'static str,
+    /// The only zone there is, when it is the monitor or a 16:9 part of it.
+    pub whole_screen: &'static str,
+    pub widescreen_zone: &'static str,
     pub selector_help: &'static str,
     pub stop_help: &'static str,
     pub pause: &'static str,
@@ -14,32 +16,61 @@ pub struct Text {
     pub change_zone: &'static str,
     pub stop: &'static str,
     pub share_hint: &'static str,
+    pub choose_zone: &'static str,
+    pub shortcut: &'static str,
+    pub start_with_windows: &'static str,
+    pub exit: &'static str,
+    /// In these, `{keys}` is a shortcut.
+    pub welcome: &'static str,
+    pub shortcut_taken: &'static str,
+    /// `{old}` is the shortcut that goes on working.
+    pub shortcut_kept: &'static str,
+    pub share_failed: &'static str,
 }
 
 const SPANISH: Text = Text {
     shared_window: "Zona compartida",
     zones: ["Izquierda", "Centro", "Derecha"],
-    full_screen: "Pantalla completa",
+    whole_screen: "Toda la pantalla",
+    widescreen_zone: "Zona 16:9",
     selector_help: "Arrastra para elegir otra zona · Enter para confirmar · Esc para salir",
     stop_help: "Supr para dejar de compartir",
-    pause: "Pausar  Win+Shift+X",
-    resume: "Reanudar  Win+Shift+X",
-    change_zone: "Cambiar zona  Win+Shift+Z",
+    pause: "Pausar",
+    resume: "Reanudar",
+    change_zone: "Cambiar zona",
     stop: "Dejar de compartir",
     share_hint: "En tu llamada, comparte la ventana «Zona compartida»",
+    choose_zone: "Elegir zona",
+    shortcut: "Atajo",
+    start_with_windows: "Iniciar con Windows",
+    exit: "Salir",
+    welcome: "ShareZone está en la bandeja. Presiona {keys} para elegir una zona.",
+    shortcut_taken:
+        "Otra app usa {keys}. Puedes elegir otro atajo en el menú del icono de ShareZone.",
+    shortcut_kept: "Otra app usa {keys}. Sigue funcionando {old}.",
+    share_failed: "No se pudo compartir la zona.",
 };
 
 const ENGLISH: Text = Text {
     shared_window: "Shared zone",
     zones: ["Left", "Center", "Right"],
-    full_screen: "Full screen",
+    whole_screen: "Whole screen",
+    widescreen_zone: "16:9 zone",
     selector_help: "Drag to pick another zone · Enter to confirm · Esc to exit",
     stop_help: "Del to stop sharing",
-    pause: "Pause  Win+Shift+X",
-    resume: "Resume  Win+Shift+X",
-    change_zone: "Change zone  Win+Shift+Z",
+    pause: "Pause",
+    resume: "Resume",
+    change_zone: "Change zone",
     stop: "Stop sharing",
     share_hint: "In your call, share the window “Shared zone”",
+    choose_zone: "Choose zone",
+    shortcut: "Shortcut",
+    start_with_windows: "Start with Windows",
+    exit: "Exit",
+    welcome: "ShareZone is in the tray. Press {keys} to choose a zone.",
+    shortcut_taken: "Another app uses {keys}. You can choose another shortcut in the menu of the ShareZone icon.",
+    shortcut_kept: "Another app uses {keys}. {old} goes on working.",
+    share_failed: "Could not share the zone.",
 };
 
 pub fn strings() -> &'static Text {

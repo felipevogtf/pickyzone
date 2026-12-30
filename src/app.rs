@@ -1,52 +1,213 @@
-//! What stays in memory: a hidden window waiting for the shortcut.
+//! What stays in memory: a hidden window waiting for the shortcut, and the icon in the tray.
 //!
 //! Sharing happens in another process, `session`, because graphics drivers keep about 100 MB until the process
 //! that used them ends.
 
+use std::cell::RefCell;
 use std::env;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::Threading::DETACHED_PROCESS;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, PostQuitMessage, RegisterWindowMessageW, WM_APP, WM_CLOSE, WM_HOTKEY,
 };
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, WM_HOTKEY};
 
-use crate::{session, window};
+use crate::settings::{self, Shortcut};
+use crate::tray::{self, Tray};
+use crate::window::Deferred;
+use crate::{autostart, instance_name, session, text, window};
 
-const CLASS: PCWSTR = w!("ShareZone");
-const SHARE: i32 = 1;
+const CLASS: &str = "ShareZone";
 
-struct App;
+/// Another copy was started. `tray::CALLBACK` is `WM_APP + 1`.
+const ACTIVATE: u32 = WM_APP + 2;
+/// The session could not share.
+const SHARE_FAILED: u32 = WM_APP + 3;
+
+/// A double click on the icon, or Enter on it, can arrive as two clicks: the second would close the selector.
+const REPEATED_CLICK: Duration = Duration::from_millis(500);
+
+struct App {
+    window: HWND,
+    /// `None` once it is leaving.
+    tray: Option<Tray>,
+    /// Explorer sends it when it starts again, without the icons it had.
+    taskbar_created: u32,
+    shortcut: Shortcut,
+    /// False while another app has the keys.
+    registered: bool,
+    /// Where the menu was asked for.
+    menu_at: Option<POINT>,
+    clicked: Option<Instant>,
+}
 
 pub fn run() -> Result<()> {
-    window::run(CLASS, |window| {
-        register_shortcut(window);
-        Ok(App)
+    let class = instance_name(CLASS);
+    window::run(PCWSTR(class.as_ptr()), |window| {
+        let mut app = App {
+            window,
+            tray: Some(Tray::new(window)),
+            taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+            shortcut: settings::shortcut(),
+            registered: false,
+            menu_at: None,
+            clicked: None,
+        };
+        app.start();
+        Ok(app)
     })
 }
 
-fn register_shortcut(window: HWND) {
-    let modifiers = MOD_WIN | MOD_SHIFT | MOD_NOREPEAT;
-    if let Err(error) = unsafe { RegisterHotKey(Some(window), SHARE, modifiers, b'Z'.into()) } {
-        eprintln!("another app uses Win + Shift + Z: {error}");
+/// Asks the copy that is already running to open the selector.
+pub fn activate_running() {
+    if !window::post_to(CLASS, ACTIVATE) {
+        eprintln!("could not reach the copy that is running");
+    }
+}
+
+/// Tells the user, through the icon, that the zone could not be shared.
+pub fn report_failure() {
+    window::post_to(CLASS, SHARE_FAILED);
+}
+
+impl App {
+    fn start(&mut self) {
+        let strings = text::strings();
+        let keys = self.shortcut.zone_keys();
+        self.registered = self.register(self.shortcut);
+        if !self.registered {
+            self.notify(&strings.shortcut_taken.replace("{keys}", &keys));
+        } else if !settings::welcome_shown() {
+            self.notify(&strings.welcome.replace("{keys}", &keys));
+            settings::set_welcome_shown();
+        }
+    }
+
+    /// Each shortcut has an id of its own, so the new one can be taken before the old one is let go.
+    fn register(&self, shortcut: Shortcut) -> bool {
+        let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
+        unsafe { RegisterHotKey(Some(self.window), shortcut as i32, modifiers, b'Z'.into()) }
+            .map_err(|error| eprintln!("another app uses {}: {error}", shortcut.zone_keys()))
+            .is_ok()
+    }
+
+    fn change_shortcut(&mut self, shortcut: Shortcut) {
+        let same = shortcut == self.shortcut;
+        if same && self.registered {
+            return;
+        }
+        if !self.register(shortcut) {
+            let strings = text::strings();
+            let message = if self.registered {
+                strings.shortcut_kept
+            } else {
+                strings.shortcut_taken
+            };
+            self.notify(
+                &message
+                    .replace("{keys}", &shortcut.zone_keys())
+                    .replace("{old}", &self.shortcut.zone_keys()),
+            );
+            return;
+        }
+        if self.registered {
+            if let Err(error) = unsafe { UnregisterHotKey(Some(self.window), self.shortcut as i32) }
+            {
+                eprintln!("could not release the old shortcut: {error}");
+            }
+        }
+        self.shortcut = shortcut;
+        self.registered = true;
+        settings::set_shortcut(shortcut);
+    }
+
+    fn notify(&self, message: &str) {
+        if let Some(tray) = &self.tray {
+            tray.notify(message);
+        }
+    }
+
+    fn choose_zone(&self) {
+        if !session::wake() {
+            if let Err(error) = open_session() {
+                eprintln!("could not start sharing: {error}");
+                self.notify(text::strings().share_failed);
+            }
+        }
+    }
+
+    fn clicked_icon(&mut self) {
+        let repeated = self
+            .clicked
+            .is_some_and(|before| before.elapsed() < REPEATED_CLICK);
+        self.clicked = Some(Instant::now());
+        if !repeated {
+            self.choose_zone();
+        }
+    }
+
+    fn run_command(&mut self, command: tray::Command) {
+        match command {
+            tray::Command::ChooseZone => self.choose_zone(),
+            tray::Command::Use(shortcut) => self.change_shortcut(shortcut),
+            tray::Command::ToggleAutostart => {
+                if let Err(error) = autostart::set(!autostart::is_enabled()) {
+                    eprintln!("could not change whether it starts with Windows: {error}");
+                }
+            }
+            tray::Command::Exit => self.exit(),
+        }
+    }
+
+    fn exit(&mut self) {
+        session::close();
+        // While the window is still there.
+        self.tray = None;
+        unsafe { PostQuitMessage(0) };
+    }
+}
+
+/// Outside of any message, because the menu runs its own loop.
+fn show_menu(app: &RefCell<App>, window: HWND) {
+    let Some((at, shortcut)) = ({
+        let mut app = app.borrow_mut();
+        app.menu_at.take().map(|at| (at, app.shortcut))
+    }) else {
+        return;
+    };
+    if let Some(command) = tray::menu(window, at, shortcut, autostart::is_enabled()) {
+        app.borrow_mut().run_command(command);
     }
 }
 
 impl window::Handler for App {
-    fn handle(&mut self, message: u32, _: WPARAM, _: LPARAM) -> bool {
-        if message != WM_HOTKEY {
-            return false;
-        }
-        if !session::wake() {
-            if let Err(error) = open_session() {
-                eprintln!("could not start sharing: {error}");
+    fn handle(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+        match message {
+            WM_HOTKEY | ACTIVATE => self.choose_zone(),
+            tray::CALLBACK => match tray::event(wparam, lparam) {
+                Some(tray::Event::Click) => self.clicked_icon(),
+                Some(tray::Event::Menu(at)) => self.menu_at = Some(at),
+                None => {}
+            },
+            SHARE_FAILED => self.notify(text::strings().share_failed),
+            WM_CLOSE => self.exit(),
+            _ if message == self.taskbar_created => {
+                if let Some(tray) = &self.tray {
+                    tray.add();
+                }
             }
+            _ => return false,
         }
         true
+    }
+
+    fn deferred(&mut self) -> Option<Deferred<Self>> {
+        self.menu_at.map(|_| show_menu as Deferred<Self>)
     }
 }
 
