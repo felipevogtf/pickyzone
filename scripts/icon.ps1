@@ -1,16 +1,5 @@
-# Draws assets\icon.ico: a wide monitor with its center zone filled.
+# Draws assets\icon.ico: someone peeking out, between the corners of a selection.
 Add-Type -AssemblyName System.Drawing
-
-function New-RoundedPath([float]$x, [float]$y, [float]$width, [float]$height, [float]$radius) {
-    $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $side = 2 * $radius
-    $path.AddArc($x, $y, $side, $side, 180, 90)
-    $path.AddArc($x + $width - $side, $y, $side, $side, 270, 90)
-    $path.AddArc($x + $width - $side, $y + $height - $side, $side, $side, 0, 90)
-    $path.AddArc($x, $y + $height - $side, $side, $side, 90, 90)
-    $path.CloseFigure()
-    $path
-}
 
 function New-Picture([int]$size) {
     $picture = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -18,22 +7,51 @@ function New-Picture([int]$size) {
     $paint.SmoothingMode = 'AntiAlias'
     $paint.PixelOffsetMode = 'HighQuality'
 
-    $stroke = [Math]::Max(2, [Math]::Round($size / 14))
-    $height = [Math]::Round($size * 0.62)
-    $top = [Math]::Floor(($size - $height) / 2)
+    # Designed in a square of 1024, and fitted to whole pixels: the small ones would be blurry otherwise.
+    $scale = $size / 1024
+    $stroke = [Math]::Max(1, [Math]::Round(60 * $scale))
+    $edge = [Math]::Round(66 * $scale)
+    $arm = [Math]::Round(250 * $scale)
+    $round = [Math]::Round(220 * $scale)
+    $left = [Math]::Round(232 * $scale)
+    $top = [Math]::Round(248 * $scale)
+    $bottom = [Math]::Round(792 * $scale)
+    $eye = [Math]::Max(2, [Math]::Round(120 * $scale))
+    $eyeLeft = $size / 2 - $eye - [Math]::Max(2, [Math]::Round(80 * $scale)) / 2
+    $eyeTop = [Math]::Floor(476 * $scale)
 
-    # A middle gray, readable on dark and light taskbars.
-    $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(128, 128, 128), $stroke)
-    $half = $stroke / 2
-    $outline = New-RoundedPath $half ($top + $half) ($size - $stroke) ($height - $stroke) ([Math]::Max(1.5, $size / 10))
-    $paint.DrawPath($pen, $outline)
+    $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(0, 120, 212), $stroke)
+    # Round ends need more than one pixel.
+    if ($stroke -gt 1) { $pen.StartCap = $pen.EndCap = 'Round' }
+    $near = $edge + $stroke / 2
+    $corner = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $corner.AddLine($near, $edge + $arm, $near, $near + $round / 2)
+    $corner.AddArc($near, $near, $round, $round, 180, 90)
+    $corner.AddLine($near + $round / 2, $near, $edge + $arm, $near)
+    foreach ($flip in @(1, 1), @(-1, 1), @(1, -1), @(-1, -1)) {
+        $paint.ResetTransform()
+        $paint.TranslateTransform($size / 2, $size / 2)
+        $paint.ScaleTransform($flip[0], $flip[1])
+        $paint.TranslateTransform(-$size / 2, -$size / 2)
+        $paint.DrawPath($pen, $corner)
+    }
+    $paint.ResetTransform()
 
-    $gap = [Math]::Max(1, [Math]::Round($size / 20))
-    $inset = $stroke + $gap
-    $width = [Math]::Round($size * 0.44 / 2) * 2
-    $zone = New-RoundedPath (($size - $width) / 2) ($top + $inset) $width ($height - 2 * $inset) ([Math]::Max(0.5, $size / 32))
-    $blue = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(0, 120, 212))
-    $paint.FillPath($blue, $zone)
+    $width = $size - 2 * $left
+    $body = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $body.AddArc($left, $top, $width, $width, 180, 180)
+    $body.AddLine($left + $width, $bottom, $left, $bottom)
+    $body.CloseFigure()
+    $paint.FillPath([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(77, 184, 255)), $body)
+
+    $dark = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(15, 43, 70))
+    foreach ($x in $eyeLeft, ($size - $eyeLeft - $eye)) {
+        if ($eye -lt 3) {
+            $paint.FillRectangle($dark, $x, $eyeTop, $eye, $eye)
+        } else {
+            $paint.FillEllipse($dark, $x, $eyeTop, $eye, $eye)
+        }
+    }
 
     $paint.Dispose()
     $picture
