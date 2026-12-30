@@ -4,12 +4,11 @@ use std::cell::RefCell;
 use std::mem;
 
 use windows::core::{Result, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_ROUND,
 };
-use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -20,13 +19,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallNextHookEx, CheckMenuRadioItem, CreatePopupMenu, DestroyMenu,
-    GetForegroundWindow, KillTimer, PostMessageW, PostQuitMessage, SetForegroundWindow, SetTimer,
-    SetWindowTextW, SetWindowsHookExW, ShowWindow, TrackPopupMenuEx, UnhookWindowsHookEx, HHOOK,
-    KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, MF_BYCOMMAND, MF_STRING, SW_SHOW, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, WA_INACTIVE, WH_KEYBOARD_LL, WM_ACTIVATE,
-    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_TIMER, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    CallNextHookEx, GetForegroundWindow, KillTimer, PostMessageW, PostQuitMessage,
+    SetForegroundWindow, SetTimer, SetWindowTextW, SetWindowsHookExW, ShowWindow,
+    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, SW_SHOW, WA_INACTIVE,
+    WH_KEYBOARD_LL, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_TIMER, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use crate::canvas::{px, Canvas, Graphics, Paint};
@@ -49,6 +47,8 @@ const SHOW: u32 = WM_APP + 1;
 const RECORDED: u32 = WM_APP + 2;
 /// The keys that were kept from Windows are up again.
 const RELEASED: u32 = WM_APP + 3;
+/// `WM_SETTINGCHANGE` is sent, maybe in the middle of another message: handled from the queue instead.
+const THEME_CHANGED: u32 = WM_APP + 4;
 
 /// Without a key for this long, the keyboard is let go.
 const RECORDING_TIMER: usize = 1;
@@ -64,11 +64,15 @@ const AUTOSTART: usize = 2;
 const LANGUAGE: usize = 3;
 const ITEMS: usize = 4;
 
+/// What can be chosen in the view of the language: going back, and `LANGUAGES` after it.
+const BACK: usize = 0;
+const CHOICES: usize = 1 + LANGUAGES.len();
+
 const LANGUAGES: [Language; 3] = [Language::Automatic, Language::Spanish, Language::English];
 
 // In DIPs.
 const WIDTH: f32 = 420.0;
-const HEIGHT: f32 = 324.0;
+const HEIGHT: f32 = 440.0;
 const MARGIN: f32 = 16.0;
 /// Between the panel and the edges of the work area.
 const GAP: f32 = 12.0;
@@ -121,13 +125,13 @@ fn open(monitor: Monitor) -> Result<Window<Panel>> {
             pause: settings::pause_shortcut(),
             autostart: autostart::is_enabled(),
             language: settings::language(),
+            view: View::Main,
             focus: None,
             hovered: None,
             pressed: None,
             recording: None,
             hook: None,
             problem: None,
-            wants_menu: false,
         };
         panel.set_title();
         panel.draw()?;
@@ -144,6 +148,12 @@ fn round_corners(window: HWND, dark: bool) {
     let _ = set(DWMWA_USE_IMMERSIVE_DARK_MODE, dark.into());
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    Main,
+    Language,
+}
+
 /// Where everything goes, inside the window.
 struct Layout {
     width: i32,
@@ -152,6 +162,9 @@ struct Layout {
     rows: [Region; ITEMS],
     /// What is clicked and gets the focus: the control, or the whole row for the language.
     targets: [Region; ITEMS],
+    /// The same for the view of the language.
+    language_card: Region,
+    choices: [Region; CHOICES],
 }
 
 impl Layout {
@@ -182,21 +195,38 @@ impl Layout {
                 at(end - 40.0, 196.0, 40.0, 20.0),
                 at(MARGIN + 4.0, 236.0, card - 8.0, 44.0),
             ],
+            language_card: row(52.0, 164.0),
+            choices: [
+                at(MARGIN, 10.0, 32.0, 32.0),
+                at(MARGIN + 4.0, 56.0, card - 8.0, 52.0),
+                at(MARGIN + 4.0, 116.0, card - 8.0, 44.0),
+                at(MARGIN + 4.0, 168.0, card - 8.0, 44.0),
+            ],
         }
     }
 
-    fn item_at(&self, point: (i32, i32)) -> Option<usize> {
-        self.targets.iter().position(|area| area.contains(point))
+    /// What can be used in `view`.
+    fn targets(&self, view: View) -> &[Region] {
+        match view {
+            View::Main => &self.targets,
+            View::Language => &self.choices,
+        }
+    }
+
+    fn item_at(&self, view: View, point: (i32, i32)) -> Option<usize> {
+        self.targets(view)
+            .iter()
+            .position(|area| area.contains(point))
     }
 }
 
-/// The item after `focus`, or before it going `back`, going around.
-fn next_focus(focus: Option<usize>, back: bool) -> usize {
+/// The item after `focus`, or before it going `back`, going around the `items`.
+fn next_focus(focus: Option<usize>, back: bool, items: usize) -> usize {
     match (focus, back) {
         (None, false) => 0,
-        (None, true) => ITEMS - 1,
-        (Some(item), false) => (item + 1) % ITEMS,
-        (Some(item), true) => (item + ITEMS - 1) % ITEMS,
+        (None, true) => items - 1,
+        (Some(item), false) => (item + 1) % items,
+        (Some(item), true) => (item + items - 1) % items,
     }
 }
 
@@ -393,7 +423,8 @@ struct Panel {
     pause: Shortcut,
     autostart: bool,
     language: Language,
-    /// `None` until the keyboard is used.
+    view: View,
+    /// In the view, as `hovered` and `pressed`. `None` until the keyboard is used.
     focus: Option<usize>,
     hovered: Option<usize>,
     pressed: Option<usize>,
@@ -403,7 +434,6 @@ struct Panel {
     hook: Option<Hook>,
     /// What went wrong with the keys of an action.
     problem: Option<(usize, Problem)>,
-    wants_menu: bool,
 }
 
 impl Panel {
@@ -414,102 +444,182 @@ impl Panel {
         }
     }
 
+    /// A place in the window, in DIPs.
+    fn at(&self, x: f32, y: f32, width: f32, height: f32) -> Region {
+        Region {
+            x: px(x, self.scale),
+            y: px(y, self.scale),
+            width: px(width, self.scale),
+            height: px(height, self.scale),
+        }
+    }
+
     fn draw(&self) -> Result<()> {
         let theme = &self.theme;
-        let strings = text::strings();
         let scale = self.scale;
-        let all = Region {
-            x: 0,
-            y: 0,
-            width: self.layout.width,
-            height: self.layout.height,
-        };
-        let line = |x: f32, y: f32, width: f32, height: f32| Region {
-            x: px(x, scale),
-            y: px(y, scale),
-            width: px(width, scale),
-            height: px(height, scale),
-        };
+        let all = self.at(0.0, 0.0, WIDTH, HEIGHT);
         self.canvas.draw(|paint| {
             paint.fill(all, 8.0 * scale, theme.background);
             paint.stroke(all, 8.0 * scale, scale, theme.stroke);
-            let title = line(MARGIN + 4.0, 12.0, WIDTH - 2.0 * MARGIN, 28.0);
-            paint.title(strings.settings, title, 18.0 * scale, theme.text)?;
-            for card in self.layout.cards {
-                paint.fill(card, 8.0 * scale, theme.card);
-                paint.stroke(card, 8.0 * scale, scale, theme.stroke);
+            match self.view {
+                View::Main => self.draw_main(paint)?,
+                View::Language => self.draw_languages(paint)?,
             }
-            for second in [PAUSE, LANGUAGE] {
-                let hairline = Region {
-                    height: px(1.0, scale).max(1),
-                    ..self.layout.rows[second]
-                };
-                paint.fill(hairline, 0.0, theme.stroke);
-            }
-            let language = self.layout.targets[LANGUAGE];
-            if self.hovered == Some(LANGUAGE) {
-                let color = if self.pressed == self.hovered {
-                    theme.pressed
-                } else {
-                    theme.hover
-                };
-                paint.fill(language, 4.0 * scale, color);
-            }
-            // Glyphs of Segoe Fluent Icons: crop, pause, power, globe.
-            let glyphs = ["\u{E7A8}", "\u{E769}", "\u{E7E8}", "\u{E774}"];
-            for (item, glyph) in glyphs.into_iter().enumerate() {
-                let row = self.layout.rows[item];
-                let icon = Region {
-                    x: row.x + px(16.0, scale),
-                    width: px(20.0, scale),
-                    ..row
-                };
-                paint.icon(glyph, icon, 16.0 * scale, theme.text)?;
-                let area = Region {
-                    x: row.x + px(LABEL, scale),
-                    width: self.layout.targets[item].x - row.x - px(LABEL + 12.0, scale),
-                    ..row
-                };
-                match item {
-                    ZONE | PAUSE => self.draw_shortcut(paint, item, area)?,
-                    AUTOSTART => {
-                        let label = strings.start_with_windows;
-                        paint.text_left(label, area, 14.0 * scale, theme.text)?;
-                        self.draw_switch(paint);
-                    }
-                    _ => {
-                        let area = Region {
-                            width: px(140.0, scale),
-                            ..area
-                        };
-                        paint.text_left(strings.language, area, 14.0 * scale, theme.text)?;
-                        self.draw_language(paint)?;
-                    }
-                }
-            }
-            if let Some(item) = self.focus {
-                let mut ring = self.layout.targets[item];
-                // Around the controls, and inside the row that is its own control.
-                if item != LANGUAGE {
-                    let out = px(3.0, scale);
-                    ring = Region {
-                        x: ring.x - out,
-                        y: ring.y - out,
-                        width: ring.width + 2 * out,
-                        height: ring.height + 2 * out,
-                    };
-                }
-                let radius = if item == AUTOSTART {
-                    ring.height as f32 / 2.0
-                } else {
-                    6.0 * scale
-                };
-                paint.stroke(ring, radius, 2.0 * scale, theme.text);
-            }
-            let footer = line(0.0, 292.0, WIDTH, 20.0);
-            let version = concat!("PickyZone ", env!("CARGO_PKG_VERSION"));
-            paint.text(version, footer, 12.0 * scale, theme.muted)
+            self.draw_focus(paint);
+            Ok(())
         })
+    }
+
+    fn draw_card(&self, paint: &Paint, card: Region) {
+        paint.fill(card, 8.0 * self.scale, self.theme.card);
+        paint.stroke(card, 8.0 * self.scale, self.scale, self.theme.stroke);
+    }
+
+    /// Between two rows of a card, `y` pixels from the top.
+    fn draw_hairline(&self, paint: &Paint, card: Region, y: i32) {
+        let hairline = Region {
+            y,
+            height: px(1.0, self.scale).max(1),
+            ..card
+        };
+        paint.fill(hairline, 0.0, self.theme.stroke);
+    }
+
+    /// Behind what is clicked as a whole.
+    fn draw_hover(&self, paint: &Paint, item: usize) {
+        if self.hovered == Some(item) {
+            let color = if self.pressed == self.hovered {
+                self.theme.pressed
+            } else {
+                self.theme.hover
+            };
+            let area = self.layout.targets(self.view)[item];
+            paint.fill(area, 4.0 * self.scale, color);
+        }
+    }
+
+    fn draw_focus(&self, paint: &Paint) {
+        let Some(item) = self.focus else {
+            return;
+        };
+        let scale = self.scale;
+        let mut ring = self.layout.targets(self.view)[item];
+        // Around the controls, and inside the rows that are their own control.
+        let is_row = match self.view {
+            View::Main => item == LANGUAGE,
+            View::Language => item != BACK,
+        };
+        if !is_row {
+            let out = px(3.0, scale);
+            ring = Region {
+                x: ring.x - out,
+                y: ring.y - out,
+                width: ring.width + 2 * out,
+                height: ring.height + 2 * out,
+            };
+        }
+        let radius = if self.view == View::Main && item == AUTOSTART {
+            ring.height as f32 / 2.0
+        } else {
+            6.0 * scale
+        };
+        paint.stroke(ring, radius, 2.0 * scale, self.theme.text);
+    }
+
+    fn draw_main(&self, paint: &Paint) -> Result<()> {
+        let theme = &self.theme;
+        let strings = text::strings();
+        let scale = self.scale;
+        let title = self.at(MARGIN + 4.0, 12.0, WIDTH - 2.0 * MARGIN, 28.0);
+        paint.title(strings.settings, title, 18.0 * scale, theme.text)?;
+        for (card, second) in self.layout.cards.into_iter().zip([PAUSE, LANGUAGE]) {
+            self.draw_card(paint, card);
+            self.draw_hairline(paint, card, self.layout.rows[second].y);
+        }
+        self.draw_hover(paint, LANGUAGE);
+        // Glyphs of Segoe Fluent Icons: crop, pause, power, globe.
+        let glyphs = ["\u{E7A8}", "\u{E769}", "\u{E7E8}", "\u{E774}"];
+        for (item, glyph) in glyphs.into_iter().enumerate() {
+            let row = self.layout.rows[item];
+            let icon = Region {
+                x: row.x + px(16.0, scale),
+                width: px(20.0, scale),
+                ..row
+            };
+            paint.icon(glyph, icon, 16.0 * scale, theme.text)?;
+            let area = Region {
+                x: row.x + px(LABEL, scale),
+                width: self.layout.targets[item].x - row.x - px(LABEL + 12.0, scale),
+                ..row
+            };
+            match item {
+                ZONE | PAUSE => self.draw_shortcut(paint, item, area)?,
+                AUTOSTART => {
+                    let label = strings.start_with_windows;
+                    paint.text_left(label, area, 14.0 * scale, theme.text)?;
+                    self.draw_switch(paint);
+                }
+                _ => {
+                    let area = Region {
+                        width: px(140.0, scale),
+                        ..area
+                    };
+                    paint.text_left(strings.language, area, 14.0 * scale, theme.text)?;
+                    self.draw_language(paint)?;
+                }
+            }
+        }
+        let version = concat!("PickyZone ", env!("CARGO_PKG_VERSION"));
+        let footer = self.at(MARGIN + 16.0, 292.0, WIDTH - 2.0 * MARGIN, 20.0);
+        paint.text_left(version, footer, 12.0 * scale, theme.muted)
+    }
+
+    /// The view of the language: the way back, and the languages with a mark on the one in use.
+    fn draw_languages(&self, paint: &Paint) -> Result<()> {
+        let theme = &self.theme;
+        let strings = text::strings();
+        let scale = self.scale;
+        self.draw_hover(paint, BACK);
+        let back = self.layout.choices[BACK];
+        paint.icon("\u{E72B}", back, 14.0 * scale, theme.text)?;
+        let title = self.at(MARGIN + 42.0, 12.0, WIDTH - 2.0 * MARGIN - 42.0, 28.0);
+        paint.title(strings.language, title, 18.0 * scale, theme.text)?;
+        let card = self.layout.language_card;
+        self.draw_card(paint, card);
+        for (item, language) in (BACK + 1..).zip(LANGUAGES) {
+            let row = self.layout.choices[item];
+            if item > BACK + 1 {
+                self.draw_hairline(paint, card, row.y - px(4.0, scale));
+            }
+            self.draw_hover(paint, item);
+            let label = Region {
+                x: row.x + px(12.0, scale),
+                width: row.width - px(52.0, scale),
+                ..row
+            };
+            let name = language_name(language);
+            if language == Language::Automatic {
+                let part = |top: f32, height: f32| Region {
+                    y: row.y + px(top, scale),
+                    height: px(height, scale),
+                    ..label
+                };
+                paint.text_left(name, part(6.0, 22.0), 14.0 * scale, theme.text)?;
+                let below = part(28.0, 18.0);
+                paint.text_left(strings.automatic_hint, below, 12.0 * scale, theme.muted)?;
+            } else {
+                paint.text_left(name, label, 14.0 * scale, theme.text)?;
+            }
+            if language == self.language {
+                let mark = Region {
+                    x: row.right() - px(28.0, scale),
+                    width: px(16.0, scale),
+                    ..row
+                };
+                paint.icon("\u{E73E}", mark, 14.0 * scale, theme.text)?;
+            }
+        }
+        Ok(())
     }
 
     /// The name of the action, its keys or what is going on with them below, and the button.
@@ -616,7 +726,7 @@ impl Panel {
             width: px(12.0, scale),
             ..row
         };
-        paint.icon("\u{E70D}", chevron, 12.0 * scale, theme.muted)?;
+        paint.icon("\u{E76C}", chevron, 12.0 * scale, theme.muted)?;
         let value = Region {
             x: row.x + px(LABEL + 140.0, scale),
             width: chevron.x - row.x - px(LABEL + 148.0, scale),
@@ -644,12 +754,36 @@ impl Panel {
             return self.redraw();
         }
         self.stop_recording();
+        if self.view == View::Language {
+            match item.checked_sub(BACK + 1) {
+                Some(index) => self.set_language(LANGUAGES[index]),
+                None => self.show(View::Main),
+            }
+            return;
+        }
         match item {
             ZONE | PAUSE => self.record(item),
             AUTOSTART => self.toggle_autostart(),
-            _ => self.wants_menu = true,
+            _ => return self.show(View::Language),
         }
         self.redraw();
+    }
+
+    /// The focus follows if the keyboard is in use: to the way back, and then to the row that was left.
+    fn show(&mut self, view: View) {
+        self.view = view;
+        self.hovered = None;
+        self.pressed = None;
+        self.focus = self.focus.map(|_| match view {
+            View::Main => LANGUAGE,
+            View::Language => BACK,
+        });
+        self.redraw();
+    }
+
+    fn move_focus(&mut self, back: bool) {
+        let items = self.layout.targets(self.view).len();
+        self.focus = Some(next_focus(self.focus, back, items));
     }
 
     fn record(&mut self, item: usize) {
@@ -764,13 +898,18 @@ impl Panel {
         self.problem = None;
         match key {
             VK_ESCAPE if self.recording.is_some() => self.cancel_recording(),
+            VK_ESCAPE if self.view == View::Language => {
+                // With the keyboard, even if the pointer opened the view.
+                self.focus = Some(BACK);
+                return self.show(View::Main);
+            }
             VK_ESCAPE => return self.close(),
             VK_TAB => {
                 let back = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
-                self.focus = Some(next_focus(self.focus, back));
+                self.move_focus(back);
             }
-            VK_DOWN => self.focus = Some(next_focus(self.focus, false)),
-            VK_UP => self.focus = Some(next_focus(self.focus, true)),
+            VK_DOWN => self.move_focus(false),
+            VK_UP => self.move_focus(true),
             VK_SPACE | VK_RETURN if !repeated => {
                 if let Some(item) = self.focus {
                     return self.activate(item);
@@ -789,7 +928,6 @@ impl Handler for Panel {
             i32::from((lparam.0 >> 16) as i16),
         );
         match message {
-            // A menu of its own does not take the activation.
             WM_ACTIVATE => {
                 if wparam.0 as u16 == WA_INACTIVE as u16 {
                     self.close();
@@ -824,13 +962,13 @@ impl Handler for Panel {
                 if let Err(error) = unsafe { TrackMouseEvent(&mut leave) } {
                     eprintln!("could not follow the pointer: {error}");
                 }
-                self.hover(self.layout.item_at(point));
+                self.hover(self.layout.item_at(self.view, point));
             }
             WM_MOUSELEAVE => self.hover(None),
             WM_LBUTTONDOWN => {
                 self.focus = None;
                 self.problem = None;
-                self.pressed = self.layout.item_at(point);
+                self.pressed = self.layout.item_at(self.view, point);
                 unsafe { SetCapture(self.window) };
                 self.redraw();
             }
@@ -838,7 +976,7 @@ impl Handler for Panel {
                 let pressed = self.pressed.take();
                 // Fails when the capture is already gone.
                 let _ = unsafe { ReleaseCapture() };
-                match pressed.filter(|_| pressed == self.layout.item_at(point)) {
+                match pressed.filter(|_| pressed == self.layout.item_at(self.view, point)) {
                     Some(item) => self.activate(item),
                     None => self.redraw(),
                 }
@@ -848,15 +986,19 @@ impl Handler for Panel {
                     self.redraw();
                 }
             }
+            WM_SETTINGCHANGE => {
+                window::notify(self.window, THEME_CHANGED, self.window);
+                return false;
+            }
+            THEME_CHANGED => {
+                self.theme = Theme::current();
+                round_corners(self.window, self.theme.dark);
+                self.redraw();
+            }
             WM_CLOSE => self.close(),
             _ => return false,
         }
         true
-    }
-
-    fn deferred(&mut self) -> Option<window::Deferred<Self>> {
-        self.wants_menu
-            .then_some(choose_language as window::Deferred<Self>)
     }
 }
 
@@ -868,53 +1010,6 @@ fn language_name(language: Language) -> &'static str {
     }
 }
 
-/// Outside of any message, because the menu runs its own loop.
-fn choose_language(panel: &RefCell<Panel>, window: HWND) {
-    let Some((at, current)) = ({
-        let mut panel = panel.borrow_mut();
-        mem::take(&mut panel.wants_menu).then(|| {
-            let row = panel.layout.rows[LANGUAGE];
-            let mut at = POINT {
-                x: row.right() - px(8.0, panel.scale),
-                y: row.bottom() - px(8.0, panel.scale),
-            };
-            // Only fails without a window.
-            let _ = unsafe { ClientToScreen(window, &mut at) };
-            (at, panel.language)
-        })
-    }) else {
-        return;
-    };
-    match language_menu(window, at, current) {
-        Ok(Some(language)) => panel.borrow_mut().set_language(language),
-        Ok(None) => {}
-        Err(error) => eprintln!("could not show the languages: {error}"),
-    }
-}
-
-/// Waits for a choice. `None` if it was closed without one.
-fn language_menu(window: HWND, at: POINT, current: Language) -> Result<Option<Language>> {
-    unsafe {
-        let menu = CreatePopupMenu()?;
-        // The ids start at one: zero means that nothing was chosen.
-        for (id, language) in (1..).zip(LANGUAGES) {
-            let name = HSTRING::from(language_name(language));
-            AppendMenuW(menu, MF_STRING, id, &name)?;
-        }
-        let checked = (1..)
-            .zip(LANGUAGES)
-            .find(|&(_, language)| language == current)
-            .map_or(1, |(id, _)| id);
-        CheckMenuRadioItem(menu, 1, LANGUAGES.len() as u32, checked, MF_BYCOMMAND.0)?;
-        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_RIGHTALIGN;
-        let chosen = TrackPopupMenuEx(menu, flags.0, at.x, at.y, window, None).0 as usize;
-        DestroyMenu(menu)?;
-        Ok(chosen
-            .checked_sub(1)
-            .and_then(|index| LANGUAGES.get(index).copied()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -922,7 +1017,7 @@ mod tests {
 
     #[test]
     fn everything_fits_in_its_place_at_any_scale() {
-        for scale in [1.0, 1.5] {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
             let layout = Layout::new(scale);
             assert_eq!(layout.width, px(420.0, scale));
             let inside = |inner: Region, outer: Region| {
@@ -946,6 +1041,13 @@ mod tests {
                     assert!(layout.rows[item - 1].bottom() <= row.y, "{scale} {item}");
                 }
             }
+            assert!(inside(layout.language_card, window), "{scale}");
+            assert!(layout.choices[BACK].bottom() <= layout.language_card.y);
+            for item in BACK + 1..CHOICES {
+                let row = layout.choices[item];
+                assert!(inside(row, layout.language_card), "{scale} {item}");
+                assert!(layout.choices[item - 1].bottom() <= row.y, "{scale} {item}");
+            }
         }
     }
 
@@ -953,19 +1055,22 @@ mod tests {
     fn finds_what_is_under_the_pointer() {
         for scale in [1.0, 1.5] {
             let layout = Layout::new(scale);
-            for (item, target) in layout.targets.into_iter().enumerate() {
-                let middle = (target.x + target.width / 2, target.y + target.height / 2);
-                assert_eq!(layout.item_at(middle), Some(item), "{scale}");
-                assert_eq!(layout.item_at((target.x, target.y)), Some(item), "{scale}");
+            for view in [View::Main, View::Language] {
+                for (item, target) in layout.targets(view).iter().enumerate() {
+                    let middle = (target.x + target.width / 2, target.y + target.height / 2);
+                    let corner = (target.x, target.y);
+                    assert_eq!(layout.item_at(view, middle), Some(item), "{scale}");
+                    assert_eq!(layout.item_at(view, corner), Some(item), "{scale}");
+                }
             }
-            assert_eq!(layout.item_at((0, 0)), None);
-            // The label of a shortcut does nothing, the one of the language opens the menu.
+            assert_eq!(layout.item_at(View::Main, (0, 0)), None);
+            // The label of a shortcut does nothing, the one of the language opens its view.
             let label = |item: usize| {
                 let row = layout.rows[item];
                 (row.x + px(LABEL, scale), row.y + row.height / 2)
             };
-            assert_eq!(layout.item_at(label(ZONE)), None);
-            assert_eq!(layout.item_at(label(LANGUAGE)), Some(LANGUAGE));
+            assert_eq!(layout.item_at(View::Main, label(ZONE)), None);
+            assert_eq!(layout.item_at(View::Main, label(LANGUAGE)), Some(LANGUAGE));
         }
     }
 
@@ -973,11 +1078,11 @@ mod tests {
     fn the_focus_goes_around_both_ways() {
         let mut focus = None;
         for item in [ZONE, PAUSE, AUTOSTART, LANGUAGE, ZONE] {
-            focus = Some(next_focus(focus, false));
+            focus = Some(next_focus(focus, false, ITEMS));
             assert_eq!(focus, Some(item));
         }
-        assert_eq!(next_focus(focus, true), LANGUAGE);
-        assert_eq!(next_focus(None, true), LANGUAGE);
+        assert_eq!(next_focus(focus, true, ITEMS), LANGUAGE);
+        assert_eq!(next_focus(None, true, ITEMS), LANGUAGE);
     }
 
     fn down(recorder: &mut Recorder, key: VIRTUAL_KEY) -> bool {

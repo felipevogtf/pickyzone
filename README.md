@@ -48,13 +48,13 @@ A click opens the selector. A right click (or the menu key) opens the menu:
 
 ## Settings
 
-**Settings…** in the menu of the tray icon (or `pickyzone.exe --settings`) opens a small panel by the tray, in light or dark as Windows is:
+**Settings…** in the menu of the tray icon (or `pickyzone.exe --settings`) opens a small panel by the tray, in light or dark as the apps of Windows are:
 
 | Row | Control |
 |---|---|
 | Choose zone, Pause | **Change**, then press the new combination. It needs <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or <kbd>Win</kbd> with another key. <kbd>Esc</kbd> alone cancels, and so do 10 seconds without a key |
 | Start with Windows | A switch |
-| Language | Automatic (the one of Windows), Español or English |
+| Language | Opens a view with Automatic (the one of Windows), Español and English. <kbd>Esc</kbd> or the arrow go back |
 
 Changes are saved at once. A combination that another app or the other action already has is refused, and the row says why. So are those that write a character with <kbd>AltGr</kbd>, or that every app uses, such as <kbd>Ctrl</kbd> + <kbd>C</kbd>. The window being shared keeps its title until the next time. The panel closes with <kbd>Esc</kbd> or by clicking elsewhere, and works with the keyboard: <kbd>Tab</kbd> or the arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to activate. Screen readers do not read it yet.
 
