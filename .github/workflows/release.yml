@@ -35,4 +35,6 @@ jobs:
           $name = Split-Path $env:SETUP -Leaf
           $hash = (Get-FileHash $env:SETUP -Algorithm SHA256).Hash
           $notes = "PickyZone for Windows 11. Download ``$name`` and run it. The installer is not code-signed, so Windows may ask you to confirm.`n`nSHA-256: ``$hash``"
+          # GitHub would leave two drafts with the same name.
+          if ((gh release list --json tagName --jq '.[].tagName') -contains $env:GITHUB_REF_NAME) { throw 'Delete the previous draft first' }
           gh release create $env:GITHUB_REF_NAME $env:SETUP --draft --title "PickyZone $env:GITHUB_REF_NAME" --notes $notes

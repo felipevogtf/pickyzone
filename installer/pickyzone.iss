@@ -72,15 +72,18 @@ function ClosePickyZone: Boolean;
 var
   Tries: Integer;
 begin
-  CloseWindow('PickyZoneSettings');
-  CloseWindow('PickyZoneSession');
-  CloseWindow('PickyZone');
   for Tries := 1 to 50 do
   begin
     if not CheckForMutexes(Mutexes) then
       Break;
+    { Again each time: one that is opening has no window yet. }
+    CloseWindow('PickyZoneSettings');
+    CloseWindow('PickyZoneSession');
+    CloseWindow('PickyZone');
     Sleep(100);
   end;
+  { The mutex goes a little before the process, and the uninstaller tries to delete the program only once. }
+  Sleep(500);
   Result := not CheckForMutexes(Mutexes);
 end;
 
@@ -90,9 +93,12 @@ begin
     Result := CustomMessage('StillOpen');
 end;
 
-function InitializeUninstall: Boolean;
+{ Right after the user confirms. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  Result := ClosePickyZone;
-  if not Result then
+  if (CurUninstallStep = usAppMutexCheck) and not ClosePickyZone then
+  begin
     SuppressibleMsgBox(CustomMessage('StillOpen'), mbError, MB_OK, IDOK);
+    Abort;
+  end;
 end;

@@ -8,10 +8,11 @@ $app = "$env:LOCALAPPDATA\Programs\PickyZone"
 $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\PickyZone.lnk"
 $settings = 'HKCU:\Software\PickyZone'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 
 function Assert([bool]$ok, [string]$what) {
     if (-not $ok) { throw "FAIL  $what" }
-    "ok    $what"
+    Write-Host "ok    $what"
 }
 function Invoke-Silent([string]$program) {
     $done = Start-Process $program '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
@@ -32,8 +33,9 @@ foreach ($file in "$app\pickyzone.exe", "$app\LICENSE.txt", "$app\THIRD_PARTY_LI
 # What the program writes when its settings change.
 New-Item $settings -Force | Out-Null
 Set-ItemProperty $settings Language 'es'
-if (-not (Test-Path $run)) { New-Item $run | Out-Null }
+foreach ($key in $run, $approved) { if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null } }
 Set-ItemProperty $run PickyZone "`"$app\pickyzone.exe`""
+Set-ItemProperty $approved PickyZone ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
 $open = Start-App
 Invoke-Silent $Setup
@@ -48,3 +50,4 @@ foreach ($left in $app, $shortcut, $settings) {
     Assert (-not (Test-Path $left)) "removed: $left"
 }
 Assert ($null -eq (Get-ItemProperty $run).PickyZone) 'removed: the start with Windows'
+Assert ($null -eq (Get-ItemProperty $approved).PickyZone) 'removed: whether Windows allows that start'
