@@ -231,13 +231,15 @@ fn next_focus(focus: Option<usize>, back: bool, items: usize) -> usize {
     }
 }
 
-/// Why a combination was not saved.
+/// Why a change was not made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Problem {
     NeedsModifier,
     Everyday,
     UsedByOtherAction,
     UsedByOtherApp,
+    /// The start with Windows, by the user in Windows itself.
+    TurnedOff,
 }
 
 /// What to do with `typed` for an action: `Ok(None)` when it has it already.
@@ -433,7 +435,7 @@ struct Panel {
     recording: Option<usize>,
     /// Outlives `recording` until the keys are up.
     hook: Option<Hook>,
-    /// What went wrong with the keys of an action.
+    /// What went wrong with a row.
     problem: Option<(usize, Problem)>,
 }
 
@@ -560,7 +562,18 @@ impl Panel {
                 ZONE | PAUSE => self.draw_shortcut(paint, item, area)?,
                 AUTOSTART => {
                     let label = strings.start_with_windows;
-                    paint.text_left(label, area, 14.0 * scale, theme.text)?;
+                    let part = |top: f32, height: f32| Region {
+                        y: area.y + px(top, scale),
+                        height: px(height, scale),
+                        ..area
+                    };
+                    match self.problem.filter(|&(of, _)| of == item) {
+                        Some((_, problem)) => {
+                            paint.text_left(label, part(10.0, 22.0), 14.0 * scale, theme.text)?;
+                            self.draw_problem(paint, problem, part(32.0, 18.0))?;
+                        }
+                        None => paint.text_left(label, area, 14.0 * scale, theme.text)?,
+                    }
                     self.draw_switch(paint);
                 }
                 _ => {
@@ -649,25 +662,7 @@ impl Panel {
             _ if recording => {
                 paint.text_left(strings.press_keys, below, size, theme.highlight)?;
             }
-            Some((_, problem)) => {
-                let message = match problem {
-                    Problem::NeedsModifier => strings.needs_modifier,
-                    Problem::Everyday => strings.everyday,
-                    Problem::UsedByOtherAction => strings.used_by_other_action,
-                    Problem::UsedByOtherApp => strings.used_by_other_app,
-                };
-                let warning = Region {
-                    width: px(12.0, scale),
-                    ..below
-                };
-                paint.icon("\u{E7BA}", warning, size, theme.critical)?;
-                let rest = Region {
-                    x: below.x + px(17.0, scale),
-                    width: below.width - px(17.0, scale),
-                    ..below
-                };
-                paint.text_left(message, rest, size, theme.critical)?;
-            }
+            Some((_, problem)) => self.draw_problem(paint, problem, below)?,
             None => paint.text_left(&keys.name(), below, size, theme.muted)?,
         }
         let button = self.layout.targets[item];
@@ -684,6 +679,31 @@ impl Panel {
             strings.change
         };
         paint.text(label, button, 14.0 * scale, theme.text)
+    }
+
+    fn draw_problem(&self, paint: &Paint, problem: Problem, area: Region) -> Result<()> {
+        let theme = &self.theme;
+        let scale = self.scale;
+        let strings = text::strings();
+        let message = match problem {
+            Problem::NeedsModifier => strings.needs_modifier,
+            Problem::Everyday => strings.everyday,
+            Problem::UsedByOtherAction => strings.used_by_other_action,
+            Problem::UsedByOtherApp => strings.used_by_other_app,
+            Problem::TurnedOff => strings.turned_off,
+        };
+        let size = 12.0 * scale;
+        let warning = Region {
+            width: px(12.0, scale),
+            ..area
+        };
+        paint.icon("\u{E7BA}", warning, size, theme.critical)?;
+        let rest = Region {
+            x: area.x + px(17.0, scale),
+            width: area.width - px(17.0, scale),
+            ..area
+        };
+        paint.text_left(message, rest, size, theme.critical)
     }
 
     /// As the ones of Windows.
@@ -875,8 +895,10 @@ impl Panel {
     }
 
     fn toggle_autostart(&mut self) {
-        if let Err(error) = autostart::set(!self.autostart) {
-            eprintln!("could not change whether it starts with Windows: {error}");
+        match autostart::set(!self.autostart) {
+            Ok(true) => {}
+            Ok(false) => self.problem = Some((AUTOSTART, Problem::TurnedOff)),
+            Err(error) => eprintln!("could not change whether it starts with Windows: {error}"),
         }
         self.autostart = autostart::is_enabled();
     }

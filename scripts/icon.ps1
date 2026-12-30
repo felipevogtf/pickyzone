@@ -1,4 +1,4 @@
-# Draws assets\icon.ico: a monitor that looks at one side of itself.
+# Draws assets\icon.ico and the images of the Microsoft Store package: a monitor that looks at one side of itself.
 Add-Type -AssemblyName System.Drawing
 
 function New-Picture([int]$size) {
@@ -101,3 +101,19 @@ foreach ($image in $images) {
 $path = Join-Path (Split-Path $PSScriptRoot) 'assets\icon.ico'
 [System.IO.File]::WriteAllBytes($path, $file.ToArray())
 Write-Output "wrote $path"
+
+$images = @{
+    'StoreLogo.scale-100' = 50; 'StoreLogo.scale-200' = 100; 'StoreLogo.scale-400' = 200
+    'Square150x150Logo.scale-100' = 150; 'Square150x150Logo.scale-200' = 300
+    'Square44x44Logo.scale-100' = 44; 'Square44x44Logo.scale-200' = 88
+}
+# Without these, Windows draws a plate behind the icon.
+foreach ($size in 16, 24, 32, 48, 256) { $images["Square44x44Logo.targetsize-${size}_altform-unplated"] = $size }
+$assets = Join-Path (Split-Path $PSScriptRoot) 'msix\Assets'
+[System.IO.Directory]::CreateDirectory($assets) | Out-Null
+foreach ($name in $images.Keys) {
+    $picture = New-Picture $images[$name]
+    $picture.Save("$assets\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+    $picture.Dispose()
+}
+Write-Output "wrote $assets"

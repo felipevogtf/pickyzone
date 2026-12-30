@@ -1,11 +1,15 @@
-//! Starting with Windows, through the `Run` key of the user.
+//! Starting with Windows: a startup task for the copy from Microsoft Store, the `Run` key of the user for the others.
 
 use std::env;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use windows::core::HSTRING;
+use windows::core::{h, Result, HSTRING};
+use windows::ApplicationModel::Activation::ActivationKind;
+use windows::ApplicationModel::{AppInstance, StartupTask, StartupTaskState};
+use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Registry::{REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
 
 use crate::{instance_name, settings};
@@ -21,6 +25,15 @@ const LONGEST_COMMAND: usize = 4096;
 
 /// True only if Windows starts this very program.
 pub fn is_enabled() -> bool {
+    if is_packaged() {
+        let state = task().and_then(|task| task.State());
+        return state
+            .map(|state| {
+                state == StartupTaskState::Enabled || state == StartupTaskState::EnabledByPolicy
+            })
+            .map_err(|error| eprintln!("could not read the startup task: {error}"))
+            .unwrap_or(false);
+    }
     let mut data = [0; LONGEST_COMMAND];
     let name = instance_name(VALUE).to_string_lossy();
     let Some(size) = settings::read(&HSTRING::from(KEY), &name, RRF_RT_REG_SZ, &mut data) else {
@@ -29,7 +42,18 @@ pub fn is_enabled() -> bool {
     env::current_exe().is_ok_and(|exe| starts(&data[..size], &exe)) && !is_turned_off(&name)
 }
 
-pub fn set(enabled: bool) -> io::Result<()> {
+/// Whether it is now as asked. In the copy from the Store it may stay off without an error: once the user turns it
+/// off in Windows, only they can turn it on again.
+pub fn set(enabled: bool) -> io::Result<bool> {
+    if is_packaged() {
+        let task = task()?;
+        if enabled {
+            task.RequestEnableAsync()?.join()?;
+        } else {
+            task.Disable()?;
+        }
+        return Ok(is_enabled() == enabled);
+    }
     let key = HSTRING::from(KEY);
     let name = instance_name(VALUE).to_string_lossy();
     if enabled {
@@ -40,7 +64,25 @@ pub fn set(enabled: bool) -> io::Result<()> {
     } else {
         settings::delete(&key, &name)?;
     }
-    Ok(())
+    Ok(true)
+}
+
+/// Whether Windows started this process at sign-in. Only the copy from the Store can tell.
+pub fn is_starting() -> bool {
+    is_packaged()
+        && AppInstance::GetActivatedEventArgs()
+            .and_then(|event| event.Kind())
+            .is_ok_and(|kind| kind == ActivationKind::StartupTask)
+}
+
+fn is_packaged() -> bool {
+    let mut length = 0;
+    unsafe { GetCurrentPackageFullName(&mut length, None) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+/// The one in `msix/AppxManifest.xml`.
+fn task() -> Result<StartupTask> {
+    StartupTask::GetAsync(h!("PickyZone"))?.join()
 }
 
 fn is_turned_off(name: &str) -> bool {
