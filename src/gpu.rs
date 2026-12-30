@@ -56,6 +56,14 @@ impl Gpu {
         Ok(texture.ok_or(E_POINTER)?)
     }
 
+    /// Frees now what was dropped, instead of when there is something else to draw.
+    pub fn flush(&self) {
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+        }
+    }
+
     /// Copies `region` of `from` to the corner of `to`.
     pub fn crop(&self, from: &ID3D11Texture2D, region: Region, to: &ID3D11Texture2D) {
         let area = D3D11_BOX {

@@ -13,9 +13,11 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, PostQuitMessage, RegisterClassW, SetWindowPos,
-    HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, WINDOWPOS, WM_DESTROY,
-    WM_WINDOWPOSCHANGING, WNDCLASSW, WS_EX_APPWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowLongPtrW,
+    PostMessageW, RegisterClassW, SetWindowLongPtrW, SetWindowPos, GWLP_USERDATA, HWND_BOTTOM,
+    SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, WINDOWPOS, WM_APP, WM_CLOSE, WM_WINDOWPOSCHANGING, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_POPUP,
 };
 
 use crate::gpu::Gpu;
@@ -24,14 +26,19 @@ use crate::region::Region;
 pub const TITLE: PCWSTR = w!("Zona compartida");
 const CLASS: PCWSTR = w!("ShareZoneMirror");
 
+const GAP: i32 = 100;
+
+/// What `owner` gets when the shared window is no longer of use. `LPARAM` says which window.
+pub const ENDED: u32 = WM_APP;
+
 /// Lives on the thread that made it, which has to run its messages.
 pub struct Mirror {
     window: HWND,
 }
 
 impl Mirror {
-    /// `at` is where the window goes and its size, which has to be that of the shared region.
-    pub fn open(at: Region) -> Result<Self> {
+    /// With the size of `region`. `owner` gets `ENDED` if the user closes it.
+    pub fn open(owner: HWND, region: Region) -> Result<Self> {
         unsafe {
             let instance = GetModuleHandleW(None)?.into();
             // The second time it fails because the class is there, and creating the window tells any other problem.
@@ -47,10 +54,10 @@ impl Mirror {
                 CLASS,
                 TITLE,
                 WS_POPUP,
-                at.x,
-                at.y,
-                at.width,
-                at.height,
+                0,
+                0,
+                0,
+                0,
                 None,
                 None,
                 Some(instance),
@@ -64,57 +71,46 @@ impl Mirror {
                 (&raw const corners).cast(),
                 size_of_val(&corners) as u32,
             )?;
-            SetWindowPos(
-                window,
-                Some(HWND_BOTTOM),
-                at.x,
-                at.y,
-                at.width,
-                at.height,
-                SWP_SHOWWINDOW | SWP_NOACTIVATE,
-            )?;
+            SetWindowLongPtrW(window, GWLP_USERDATA, owner.0 as isize);
+            mirror.fit(region)?;
             Ok(mirror)
         }
     }
 
-    pub fn screen(&self, gpu: &Gpu, size: Region) -> Result<Screen> {
+    pub fn window(&self) -> HWND {
+        self.window
+    }
+
+    /// Right of every monitor: call apps capture it there, and it never shows up in the shared region.
+    pub fn fit(&self, region: Region) -> Result<()> {
         unsafe {
-            let factory: IDXGIFactory2 = gpu
-                .device
-                .cast::<IDXGIDevice>()?
-                .GetAdapter()?
-                .GetParent()?;
-            let chain = factory.CreateSwapChainForHwnd(
-                &gpu.device,
+            let desktop_right =
+                GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            SetWindowPos(
                 self.window,
-                &DXGI_SWAP_CHAIN_DESC1 {
-                    Width: size.width as u32,
-                    Height: size.height as u32,
-                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                    BufferCount: 2,
-                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                    ..Default::default()
-                },
-                None,
-                None,
-            )?;
-            Ok(Screen {
-                buffer: chain.GetBuffer(0)?,
-                chain,
-            })
+                Some(HWND_BOTTOM),
+                desktop_right + GAP,
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                region.width,
+                region.height,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            )
         }
+    }
+}
+
+pub fn notify_end(owner: HWND, window: HWND) {
+    let which = LPARAM(window.0 as isize);
+    if let Err(error) = unsafe { PostMessageW(Some(owner), ENDED, WPARAM(0), which) } {
+        eprintln!("could not tell that the sharing ended: {error}");
     }
 }
 
 impl Drop for Mirror {
     fn drop(&mut self) {
-        // It fails when the user closed it already.
-        let _ = unsafe { DestroyWindow(self.window) };
+        if let Err(error) = unsafe { DestroyWindow(self.window) } {
+            eprintln!("could not close the shared window: {error}");
+        }
     }
 }
 
@@ -132,8 +128,10 @@ extern "system" fn on_message(
             position.flags &= !SWP_NOZORDER;
             LRESULT(0)
         }
-        WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
+        // Its owner closes it, once nothing is being copied to it.
+        WM_CLOSE => {
+            let owner = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) };
+            notify_end(HWND(owner as _), window);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
@@ -147,6 +145,39 @@ pub struct Screen {
 }
 
 impl Screen {
+    pub fn new(gpu: &Gpu, window: HWND, size: Region) -> Result<Self> {
+        unsafe {
+            let factory: IDXGIFactory2 = gpu
+                .device
+                .cast::<IDXGIDevice>()?
+                .GetAdapter()?
+                .GetParent()?;
+            let chain = factory.CreateSwapChainForHwnd(
+                &gpu.device,
+                window,
+                &DXGI_SWAP_CHAIN_DESC1 {
+                    Width: size.width as u32,
+                    Height: size.height as u32,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: 2,
+                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                    ..Default::default()
+                },
+                None,
+                None,
+            )?;
+            Ok(Self {
+                buffer: chain.GetBuffer(0)?,
+                chain,
+            })
+        }
+    }
+
     pub fn buffer(&self) -> &ID3D11Texture2D {
         &self.buffer
     }

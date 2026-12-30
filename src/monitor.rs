@@ -15,28 +15,39 @@ pub struct Monitor {
     pub bounds: Region,
 }
 
+// The handle only names the monitor: any thread can use it.
+unsafe impl Send for Monitor {}
+
 impl Monitor {
     pub fn under_cursor() -> Result<Self> {
         let mut cursor = POINT::default();
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
         let handle = unsafe {
             GetCursorPos(&mut cursor)?;
-            let handle = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
-            GetMonitorInfoW(handle, &mut info).ok()?;
-            handle
+            MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY)
         };
-        let area = info.rcMonitor;
         Ok(Self {
             handle,
-            bounds: Region {
-                x: area.left,
-                y: area.top,
-                width: area.right - area.left,
-                height: area.bottom - area.top,
-            },
+            bounds: bounds(handle)?,
         })
     }
+
+    /// False once it is unplugged, or has another size or place.
+    pub fn is_current(self) -> bool {
+        bounds(self.handle).is_ok_and(|now| now == self.bounds)
+    }
+}
+
+fn bounds(handle: HMONITOR) -> Result<Region> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetMonitorInfoW(handle, &mut info).ok()? };
+    let area = info.rcMonitor;
+    Ok(Region {
+        x: area.left,
+        y: area.top,
+        width: area.right - area.left,
+        height: area.bottom - area.top,
+    })
 }
