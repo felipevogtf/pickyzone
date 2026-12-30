@@ -1,97 +1,138 @@
-# pickyzone
+<p align="center">
+  <img src="docs/images/social-preview.png" alt="PickyZone, share one part of an ultrawide screen in a call, opened with Win + Shift + Z" width="820">
+</p>
 
-Share one part of your screen in a call, on Windows 11. Made for ultrawide monitors, where sharing everything is unreadable for the others.
+<h1 align="center">PickyZone: share one part of your screen on Windows 11</h1>
 
-**Status:** in development. It has the zone selector, the border, the buttons, the tray icon and its settings; there is no installer or Microsoft Store package yet.
+<p align="center">
+  Press <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd>, pick a zone, and the call sees only that.<br>
+  Made for ultrawide monitors, where a whole shared screen is too small for the others to read.
+</p>
 
-## Use it
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
+  <img src="https://img.shields.io/badge/built_with-Rust-b7410e" alt="Rust">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#share-a-zone">Share a zone</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="README.es.md">Español</a>
+</p>
+
+> **In development.** The app works, but there is no installer or Microsoft Store package yet: for now you build it yourself.
+
+## Features
+
+- **Opens anywhere** with a global shortcut you can change.
+- **Left, center or right** with one key, or drag to share any part of the screen.
+- **A normal window for the call:** it shares a window called **Shared zone**, so it needs no plugin or virtual camera.
+- **Your controls stay yours:** the border and the buttons around the zone are not in what the others see.
+- **Pause** when you need to look at something else. The others keep the last picture.
+- **Looks like Windows**, with its light or dark mode and its accent color.
+- **English and Spanish,** following the language of Windows, or the one you choose.
+- **Light on your PC:** about 2 MB of memory and no CPU while it waits. The selector opens in about 50 ms. See [the measurements](docs/architecture.md#performance).
+
+<table>
+  <tr>
+    <td align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
+        <img src="docs/images/settings-light.png" alt="Settings with the two shortcuts, start with Windows and language" width="300">
+      </picture><br>Settings
+    </td>
+    <td align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/language-dark.png">
+        <img src="docs/images/language-light.png" alt="The language view, with Automatic, Español and English" width="300">
+      </picture><br>Language
+    </td>
+  </tr>
+</table>
+
+## Install
+
+You need stable Rust and the Visual Studio C++ Build Tools.
 
 ```powershell
-cargo run --release
+git clone https://github.com/felipevogtf/pickyzone.git
+cd pickyzone
+cargo build --release
+.\target\release\pickyzone.exe
 ```
 
-It stays in the tray. Running it again while it is open opens the selector.
+It stays in the system tray. To open it every day, turn on **Start with Windows** in its settings.
 
-| Shortcut | Action |
+## Share a zone
+
+1. Press <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd>, or click the tray icon.
+2. Pick **Left**, **Center** or **Right**, or drag over the part you want.
+3. In your call, choose to share a **window** and pick **Shared zone**.
+
+A border marks what is being shared. The buttons next to it pause, change the zone or stop. You can change the zone without sharing again in the call.
+
+## Keyboard shortcuts
+
+| Key | Action |
 |---|---|
-| <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Open the zone selector, or close it. Sharing goes on meanwhile |
-| <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | Pause or go on. While paused, the others see the last picture |
-
-Both shortcuts can be changed in the settings.
+| <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Open or close the zone selector. Sharing goes on meanwhile |
+| <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | Pause or resume |
 
 In the selector:
 
-| Input | Action |
+| Key | Action |
 |---|---|
-| <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or a click | Share the left, center or right zone |
-| <kbd>←</kbd> <kbd>→</kbd> and <kbd>Enter</kbd> | Highlight a zone and share it |
-| Drag | Share any region. Hold <kbd>Shift</kbd> to keep 16:9 |
+| <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or click | Share the left, center or right zone |
+| <kbd>←</kbd> <kbd>→</kbd> and <kbd>Enter</kbd> | Move between zones and share one |
+| Drag | Share any part. Hold <kbd>Shift</kbd> to keep 16:9 |
 | <kbd>Delete</kbd> | Stop sharing |
 | <kbd>Esc</kbd> | Close the selector |
 
-While sharing, a border and three buttons (pause, change zone, stop) surround the region. Only you see them.
-
-Choosing a zone while paused ends the pause. Monitors turned to portrait in Windows cannot be shared yet.
-
-In the call, share the window **Zona compartida** (**Shared zone** in English).
-
-## Tray icon
-
-A click opens the selector. A right click (or the menu key) opens the menu:
-
-| Entry | Action |
-|---|---|
-| Choose zone | The same as the shortcut |
-| Settings… | Opens the settings |
-| Start with Windows | Off by default |
-| Exit | Stops sharing and closes the program |
-
 ## Settings
 
-**Settings…** in the menu of the tray icon (or `pickyzone.exe --settings`) opens a small panel by the tray, in light or dark as the apps of Windows are:
+Right-click the tray icon and choose **Settings…**. Changes are saved at once.
 
-| Row | Control |
+| Setting | What it does |
 |---|---|
-| Choose zone, Pause | **Change**, then press the new combination. It needs <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or <kbd>Win</kbd> with another key. <kbd>Esc</kbd> alone cancels, and so do 10 seconds without a key |
-| Start with Windows | A switch |
-| Language | Opens a view with Automatic (the one of Windows), Español and English. <kbd>Esc</kbd> or the arrow go back |
+| Choose zone, Pause | Choose **Change** and press the new keys. It needs `Win`, or two of `Ctrl`, `Alt` and `Shift`. `Ctrl` or `Alt` alone work only with `F1` to `F24`, except `Alt` + `F4` |
+| Start with Windows | Opens PickyZone in the tray when you sign in. Off by default |
+| Language | **Automatic** follows Windows: Spanish if Windows is in Spanish, English for any other language. You can also pick one |
 
-Changes are saved at once. A combination that another app or the other action already has is refused, and the row says why. So are those that write a character with <kbd>AltGr</kbd>, or that every app uses, such as <kbd>Ctrl</kbd> + <kbd>C</kbd>. The window being shared keeps its title until the next time. The panel closes with <kbd>Esc</kbd> or by clicking elsewhere, and works with the keyboard: <kbd>Tab</kbd> or the arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to activate. Screen readers do not read it yet.
+A combination that is already taken, or that writes a character with `AltGr`, is refused, and the row says why.
 
-While it waits for a combination, a low-level keyboard hook keeps the keys from Windows and from the shortcuts of this program. It exists only then, and only takes what is typed while the panel has the keyboard.
+## Privacy
 
-### What is stored
+- No account, no telemetry and no connection to the internet. The picture goes only to the window you share.
+- Nothing is recorded or saved to disk.
+- While you record a new shortcut, and only then, PickyZone listens to the keyboard to know which keys you press. It ignores what is typed in other windows.
+- Its settings stay on your PC, in the registry under `HKCU\Software\PickyZone`.
 
-In the registry, under `HKCU\Software\PickyZone`: the two shortcuts, the language (the one of Windows by default), the last region and the bounds of its monitor, and whether the welcome and the hint were shown. A missing or invalid value means the default; delete the key to start over. The selector highlights the last region when the monitor has the same bounds.
+## FAQ
 
-Starting with Windows is the value `PickyZone` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+**The shortcut does nothing.** Another app may be using it. Open **Settings…** from the tray icon and choose a different one.
 
-## Structure
+**I do not see "Shared zone" in the call.** Choose the zone first: the window exists only while you share. Then look for it among the windows, not the screens.
 
-The program runs as separate processes. `app` stays in memory with the tray icon and only waits for the shortcut. `session` does the sharing and ends with it, because graphics drivers keep about 100 MB until the process that used them ends. `panel` is the settings and ends when they close.
+**What do the others see while it is paused?** The last picture before the pause. Choosing another zone ends the pause.
 
-| File | Responsibility |
+**Can I share a monitor in portrait?** Not yet. PickyZone tells you when the monitor is rotated.
+
+**Does it work with a screen reader?** The tray menu does. The settings panel works with the keyboard, but screen readers cannot read it yet.
+
+**How do I close it completely?** Right-click the tray icon and choose **Exit**.
+
+**Does it work on Windows 10, macOS or Linux?** It is made for and tested on Windows 11 only.
+
+## Development
+
+| Command | Purpose |
 |---|---|
-| `src/app.rs` | The process that waits |
-| `src/session.rs` | The process that shares |
-| `src/tray.rs` | The tray icon, its menu and its notifications |
-| `src/panel.rs` | The settings panel |
-| `src/settings.rs` | What is remembered, in the registry |
-| `src/autostart.rs` | Starting with Windows |
-| `src/sharing.rs` | One zone being shared: its window and the thread that updates it |
-| `src/capture.rs` | The picture of the screen, cursor included |
-| `src/mirror.rs` | The window people share |
-| `src/gpu.rs` | The graphics device and the crop |
-| `src/monitor.rs` | The monitor to share from |
-| `src/selector.rs` | Where the zone is chosen |
-| `src/frame.rs` | The border around the shared region |
-| `src/pill.rs` | The buttons next to the region, and their labels |
-| `src/canvas.rs` | Transparent drawing with Direct2D and DirectComposition |
-| `src/theme.rs` | The colors and animations Windows is set to |
-| `src/text.rs` | Every string, in Spanish and English |
-| `src/region.rs` | Which part of a monitor is shared, and where things go around it. No Windows here |
-| `src/window.rs` | The windows and how their messages reach the code |
+| `cargo run` | A debug build |
+| `scripts\check.ps1` | Format, lint and tests. Needs PowerShell 7 |
+| `scripts\icon.ps1` | Draws `assets\icon.ico` |
+| `cargo run --release --example window_check` | Shares a zone, captures its window as a call app would and counts the changes that arrive |
 
-`scripts\check.ps1` runs format, lint and tests. `scripts\icon.ps1` draws `assets\icon.ico`, which `build.rs` puts in the program. `cargo run --release --example window_check` shares a zone, captures its window as a call app would and counts the changes that arrive.
+PickyZone is built with Rust and the Windows API, without a web view. The structure and the reasons behind it are in [docs/architecture.md](docs/architecture.md).
 
-In debug builds, `PICKYZONE_VISIBLE=1` leaves the selector, border and buttons visible to screenshots, and `PICKYZONE_INSTANCE=-dev` runs a copy beside the installed one, with settings of its own.
+From the author of [StickyPicky](https://github.com/felipevogtf/stickypicky), a sticker and GIF picker for Windows 11.
