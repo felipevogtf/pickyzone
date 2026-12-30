@@ -19,11 +19,11 @@ pub mod theme;
 pub mod tray;
 pub mod window;
 
-/// The name of something only one copy of the program may own. Debug builds append `SHAREZONE_INSTANCE` to it,
+/// The name of something only one copy of the program may own. Debug builds append `PICKYZONE_INSTANCE` to it,
 /// to run beside the installed copy.
 pub fn instance_name(base: &str) -> windows::core::HSTRING {
     #[cfg(debug_assertions)]
-    if let Ok(suffix) = std::env::var("SHAREZONE_INSTANCE") {
+    if let Ok(suffix) = std::env::var("PICKYZONE_INSTANCE") {
         return format!("{base}{suffix}").into();
     }
     base.into()

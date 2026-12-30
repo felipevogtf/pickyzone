@@ -55,33 +55,30 @@ impl Tray {
             eprintln!("could not load the icon: {error}");
             HICON::default()
         });
-        let tray = Self { window, icon };
-        tray.add();
-        tray
+        Self { window, icon }
     }
 
-    pub fn add(&self) {
+    /// False when the taskbar is not there yet, or is too busy to answer, as it may be when Windows starts.
+    pub fn add(&self) -> bool {
         let mut data = self.data(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
         data.uCallbackMessage = CALLBACK;
         data.hIcon = self.icon;
-        copy(&mut data.szTip, "ShareZone");
+        copy(&mut data.szTip, "PickyZone");
         data.Anonymous = NOTIFYICONDATAW_0 {
             uVersion: NOTIFYICON_VERSION_4,
         };
-        // Fails when the taskbar is not there yet, and `TaskbarCreated` comes later.
-        let added = unsafe {
-            Shell_NotifyIconW(NIM_ADD, &data).as_bool()
+        unsafe {
+            // It cannot be added twice, and it may be there even after a failure.
+            (Shell_NotifyIconW(NIM_ADD, &data).as_bool()
+                || Shell_NotifyIconW(NIM_MODIFY, &data).as_bool())
                 && Shell_NotifyIconW(NIM_SETVERSION, &data).as_bool()
-        };
-        if !added {
-            eprintln!("could not add the icon to the tray");
         }
     }
 
     pub fn notify(&self, message: &str) {
         let mut data = self.data(NIF_INFO | NIF_SHOWTIP);
         data.dwInfoFlags = NIIF_RESPECT_QUIET_TIME;
-        copy(&mut data.szInfoTitle, "ShareZone");
+        copy(&mut data.szInfoTitle, "PickyZone");
         copy(&mut data.szInfo, message);
         if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
             eprintln!("could not show a notification: {message}");

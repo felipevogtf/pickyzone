@@ -3,8 +3,8 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sharezone::gpu::Gpu;
-use sharezone::region::Region;
+use pickyzone::gpu::Gpu;
+use pickyzone::region::Region;
 use windows::core::{factory, Interface, Result};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,

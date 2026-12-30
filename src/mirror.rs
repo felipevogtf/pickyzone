@@ -8,8 +8,8 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIDevice, IDXGIFactory2, IDXGISwapChain1, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIDevice, IDXGIFactory2, IDXGISwapChain1, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -24,15 +24,14 @@ use crate::gpu::Gpu;
 use crate::region::Region;
 use crate::text;
 
-const CLASS: PCWSTR = w!("ShareZoneMirror");
+const CLASS: PCWSTR = w!("PickyZoneMirror");
 
 const GAP: i32 = 100;
 
 /// The id `build.rs` gives the icon.
 pub const ICON_RESOURCE: PCWSTR = PCWSTR(1 as _);
 
-/// What `owner` gets when the shared window is no longer of use. `WPARAM` is 1 if something failed, and
-/// `LPARAM` says which window.
+/// What `owner` gets when the shared window is no longer of use. `WPARAM` is 1 if something failed.
 pub const ENDED: u32 = WM_APP;
 
 /// Lives on the thread that made it, which has to run its messages.
@@ -105,9 +104,10 @@ impl Mirror {
     }
 }
 
-pub fn notify_end(owner: HWND, window: HWND, failed: bool) {
-    let which = LPARAM(window.0 as isize);
-    if let Err(error) = unsafe { PostMessageW(Some(owner), ENDED, WPARAM(failed.into()), which) } {
+pub fn notify_end(owner: HWND, failed: bool) {
+    if let Err(error) =
+        unsafe { PostMessageW(Some(owner), ENDED, WPARAM(failed.into()), LPARAM(0)) }
+    {
         eprintln!("could not tell that the sharing ended: {error}");
     }
 }
@@ -137,7 +137,7 @@ extern "system" fn on_message(
         // Its owner closes it, once nothing is being copied to it.
         WM_CLOSE => {
             let owner = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) };
-            notify_end(HWND(owner as _), window, false);
+            notify_end(HWND(owner as _), false);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
@@ -177,6 +177,8 @@ impl Screen {
                 None,
                 None,
             )?;
+            // Alt + Enter would put it full screen, over the shared region.
+            factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER)?;
             Ok(Self {
                 buffer: chain.GetBuffer(0)?,
                 chain,

@@ -15,7 +15,7 @@ use crate::region::Region;
 use crate::theme::{colorref, Color};
 use crate::window::{exclude_from_capture, Handler, Window};
 
-const CLASS: PCWSTR = w!("ShareZoneFrame");
+const CLASS: PCWSTR = w!("PickyZoneFrame");
 
 /// Four thin windows, so the middle of the region stays free for the mouse.
 pub struct Frame {

@@ -16,13 +16,13 @@ use crate::canvas::{px, Canvas, Graphics};
 use crate::monitor::Monitor;
 use crate::region::Region;
 use crate::session;
-use crate::settings::Shortcut;
+use crate::settings::{self, Shortcut};
 use crate::text;
 use crate::theme::{Theme, DANGER, DANGER_PRESSED, WHITE};
 use crate::window::{self, exclude_from_capture, Handler, Window};
 
-const CLASS: PCWSTR = w!("ShareZonePill");
-const LABEL_CLASS: PCWSTR = w!("ShareZoneLabel");
+const CLASS: PCWSTR = w!("PickyZonePill");
+const LABEL_CLASS: PCWSTR = w!("PickyZoneLabel");
 
 // In DIPs.
 const BUTTON: f32 = 40.0;
@@ -44,8 +44,8 @@ pub struct Pill {
 }
 
 impl Pill {
-    /// Next to `region`. `owner` gets the messages of `session` when a button is clicked. The labels name the keys
-    /// of `shortcut`.
+    /// Next to `region`. `owner` gets the messages of `session` when a button is clicked. The label of the
+    /// pause names its keys only if they work.
     pub fn open(
         graphics: &Graphics,
         theme: Theme,
@@ -53,7 +53,7 @@ impl Pill {
         monitor: Monitor,
         region: Region,
         paused: bool,
-        shortcut: Shortcut,
+        pause_shortcut: Option<Shortcut>,
     ) -> Result<Self> {
         let scale = monitor.scale();
         let button = px(BUTTON, scale);
@@ -84,7 +84,7 @@ impl Pill {
                 hovered: None,
                 pressed: None,
                 label: None,
-                shortcut,
+                pause_shortcut,
             };
             pill.draw()?;
             Ok(pill)
@@ -128,7 +128,7 @@ struct Buttons {
     hovered: Option<usize>,
     pressed: Option<usize>,
     label: Option<Label>,
-    shortcut: Shortcut,
+    pause_shortcut: Option<Shortcut>,
 }
 
 impl Buttons {
@@ -195,12 +195,20 @@ impl Buttons {
 
     fn explain(&mut self, index: usize) {
         let strings = text::strings();
-        let explanation = match index {
-            PAUSE if self.paused => format!("{}  {}", strings.resume, self.shortcut.pause_keys()),
-            PAUSE => format!("{}  {}", strings.pause, self.shortcut.pause_keys()),
-            CHANGE_ZONE => format!("{}  {}", strings.change_zone, self.shortcut.zone_keys()),
-            _ => strings.stop.to_string(),
+        let (name, keys) = match index {
+            PAUSE => (
+                if self.paused {
+                    strings.resume
+                } else {
+                    strings.pause
+                },
+                self.pause_shortcut.map(Shortcut::pause_keys),
+            ),
+            // The other process has it, and may have changed it meanwhile.
+            CHANGE_ZONE => (strings.change_zone, Some(settings::shortcut().zone_keys())),
+            _ => (strings.stop, None),
         };
+        let explanation = keys.map_or(name.to_string(), |keys| format!("{name}  {keys}"));
         let button = self.buttons[index];
         let beside = Region {
             y: self.bounds.y + button.y,

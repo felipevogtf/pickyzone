@@ -6,12 +6,15 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows::core::HSTRING;
-use windows::Win32::System::Registry::{REG_SZ, RRF_RT_REG_SZ};
+use windows::Win32::System::Registry::{REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
 
 use crate::{instance_name, settings};
 
 const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const VALUE: &str = "ShareZone";
+/// Where Task Manager and Settings turn off what is in `KEY`. Not documented: the first byte is odd when it is off.
+const APPROVED_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+const VALUE: &str = "PickyZone";
 
 /// Longer than any path Windows runs from that key.
 const LONGEST_COMMAND: usize = 4096;
@@ -23,7 +26,7 @@ pub fn is_enabled() -> bool {
     let Some(size) = settings::read(&HSTRING::from(KEY), &name, RRF_RT_REG_SZ, &mut data) else {
         return false;
     };
-    env::current_exe().is_ok_and(|exe| starts(&data[..size], &exe))
+    env::current_exe().is_ok_and(|exe| starts(&data[..size], &exe)) && !is_turned_off(&name)
 }
 
 pub fn set(enabled: bool) -> io::Result<()> {
@@ -31,10 +34,19 @@ pub fn set(enabled: bool) -> io::Result<()> {
     let name = instance_name(VALUE).to_string_lossy();
     if enabled {
         settings::write(&key, &name, REG_SZ, &command(&env::current_exe()?))?;
+        if is_turned_off(&name) {
+            settings::delete(&HSTRING::from(APPROVED_KEY), &name)?;
+        }
     } else {
         settings::delete(&key, &name)?;
     }
     Ok(())
+}
+
+fn is_turned_off(name: &str) -> bool {
+    let mut data = [0; 12];
+    let key = HSTRING::from(APPROVED_KEY);
+    settings::read(&key, name, RRF_RT_REG_BINARY, &mut data).is_some() && data[0] % 2 == 1
 }
 
 /// The quoted path, as UTF-16 ending in zero.
@@ -68,14 +80,14 @@ mod tests {
 
     #[test]
     fn recognizes_only_its_own_path() {
-        let exe = Path::new(r"C:\Apps\Share Zone\sharezone.exe");
+        let exe = Path::new(r"C:\Apps\Picky Zone\pickyzone.exe");
         let saved = command(exe);
         assert!(starts(&saved, exe));
         assert!(starts(
             &saved,
-            Path::new(r"c:\apps\share zone\SHAREZONE.EXE")
+            Path::new(r"c:\apps\picky zone\PICKYZONE.EXE")
         ));
-        assert!(!starts(&saved, Path::new(r"C:\Other\sharezone.exe")));
+        assert!(!starts(&saved, Path::new(r"C:\Other\pickyzone.exe")));
         assert!(!starts(&[], exe));
     }
 }

@@ -7,8 +7,11 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
 };
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_MODE_ROTATION, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
+};
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput6, DXGI_ERROR_NOT_FOUND,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, DXGI_ERROR_NOT_FOUND,
 };
 use windows::Win32::Graphics::Gdi::HMONITOR;
 
@@ -19,7 +22,7 @@ pub struct Gpu {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
     /// The monitor, as the graphics card sees it.
-    pub output: IDXGIOutput6,
+    pub output: IDXGIOutput1,
 }
 
 impl Gpu {
@@ -81,7 +84,17 @@ impl Gpu {
     }
 }
 
-fn find_output(monitor: HMONITOR) -> Result<(IDXGIAdapter1, IDXGIOutput6)> {
+/// Whether it can be captured: a turned monitor cannot.
+pub fn can_capture(monitor: HMONITOR) -> Result<bool> {
+    let (_, output) = find_output(monitor)?;
+    Ok(!is_rotated(unsafe { output.GetDesc()? }.Rotation))
+}
+
+pub fn is_rotated(rotation: DXGI_MODE_ROTATION) -> bool {
+    ![DXGI_MODE_ROTATION_UNSPECIFIED, DXGI_MODE_ROTATION_IDENTITY].contains(&rotation)
+}
+
+fn find_output(monitor: HMONITOR) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
     let adapters = (0..).map_while(|index| unsafe { factory.EnumAdapters1(index) }.ok());
     for adapter in adapters {

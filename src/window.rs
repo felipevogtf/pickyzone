@@ -123,13 +123,18 @@ pub fn notify(owner: HWND, message: u32, from: HWND) {
     }
 }
 
+/// The window of another process of this program.
+pub fn find(class: &str) -> Option<HWND> {
+    unsafe { FindWindowW(&instance_name(class), None) }.ok()
+}
+
 /// Posts `message` to the window of another process of this program, letting it take the keyboard. False if
 /// there is none.
 pub fn post_to(class: &str, message: u32) -> bool {
+    let Some(window) = find(class) else {
+        return false;
+    };
     unsafe {
-        let Ok(window) = FindWindowW(&instance_name(class), None) else {
-            return false;
-        };
         let mut process = 0;
         GetWindowThreadProcessId(window, Some(&mut process));
         // Fails when this process may not take the keyboard either.
@@ -142,7 +147,7 @@ pub fn post_to(class: &str, message: u32) -> bool {
 pub fn exclude_from_capture(window: HWND) -> Result<()> {
     // So that screenshots can check how it looks.
     #[cfg(debug_assertions)]
-    if std::env::var_os("SHAREZONE_VISIBLE").is_some_and(|value| value == "1") {
+    if std::env::var_os("PICKYZONE_VISIBLE").is_some_and(|value| value == "1") {
         return Ok(());
     }
     unsafe { SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) }

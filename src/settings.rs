@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use crate::instance_name;
 use crate::region::Region;
 
-const KEY: &str = "Software\\ShareZone";
+const KEY: &str = "Software\\PickyZone";
 const SHORTCUT: &str = "Shortcut";
 const LAST_REGION: &str = "LastRegion";
 const HINT_SHOWN: &str = "HintShown";

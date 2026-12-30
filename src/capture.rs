@@ -2,37 +2,39 @@
 //! may, but the cursor has to be drawn here.
 
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{Error, Interface, Owned, Result};
-use windows::Win32::Foundation::E_NOTIMPL;
+use windows::Win32::Foundation::{E_ACCESSDENIED, E_NOTIMPL};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_RESOURCE_MISC_GDI_COMPATIBLE,
     D3D11_TEXTURE2D_DESC,
 };
-use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
-    DXGI_SAMPLE_DESC,
-};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIOutputDuplication, IDXGISurface1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT,
-    DXGI_OUTDUPL_FRAME_INFO,
+    IDXGIOutputDuplication, IDXGISurface1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_SESSION_DISCONNECTED,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, GetCursorInfo, GetIconInfo, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, HCURSOR,
     ICONINFO,
 };
 
-use crate::gpu::Gpu;
+use crate::gpu::{is_rotated, Gpu};
 use crate::region::Region;
 
 /// Around the hot spot. Enough to notice a cursor that enters or leaves the region.
 const CURSOR_REACH: i32 = 128;
 
+/// How long the capture may fail for no known reason, as it does while the screen changes its mode.
+const RECOVERY: Duration = Duration::from_secs(5);
+
 pub struct Duplication {
     gpu: Gpu,
     /// `None` while Windows shows something no app can capture, such as the lock screen.
     duplication: Option<IDXGIOutputDuplication>,
+    /// When it was lost, or last refused for a reason that ends by itself.
+    lost: Instant,
     /// Measured from the corner of the desktop, as the cursor is.
     region: Region,
     monitor: Region,
@@ -47,12 +49,7 @@ pub struct Duplication {
 impl Duplication {
     /// Both `region` and `monitor` are measured from the corner of the desktop.
     pub fn new(gpu: Gpu, monitor: Region, region: Region) -> Result<Self> {
-        let duplication = unsafe { gpu.output.DuplicateOutput(&gpu.device)? };
-        let rotation = unsafe { duplication.GetDesc() }.Rotation;
-        // shortcut: the picture comes unrotated, turn it when a vertical monitor has to be supported.
-        if ![DXGI_MODE_ROTATION_UNSPECIFIED, DXGI_MODE_ROTATION_IDENTITY].contains(&rotation) {
-            return Err(Error::new(E_NOTIMPL, "rotated monitors are not supported"));
-        }
+        let duplication = duplicate(&gpu)?;
         let description = D3D11_TEXTURE2D_DESC {
             Width: region.width as u32,
             Height: region.height as u32,
@@ -67,7 +64,8 @@ impl Duplication {
             ..Default::default()
         };
         Ok(Self {
-            duplication: Some(duplication),
+            duplication,
+            lost: Instant::now(),
             clean: gpu.texture(&description)?,
             canvas: gpu.texture(&D3D11_TEXTURE2D_DESC {
                 MiscFlags: D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32,
@@ -84,9 +82,13 @@ impl Duplication {
     /// Waits up to `timeout` for a change and copies it to `target`. False if there was none.
     pub fn copy_next(&mut self, target: &ID3D11Texture2D, timeout: Duration) -> Result<bool> {
         let Some(duplication) = self.duplication.clone() else {
-            // Windows refuses until the user is back on the desktop.
             thread::sleep(timeout);
-            self.duplication = unsafe { self.gpu.output.DuplicateOutput(&self.gpu.device) }.ok();
+            match duplicate(&self.gpu) {
+                Ok(None) => self.lost = Instant::now(),
+                Ok(duplication) => self.duplication = duplication,
+                Err(error) if self.lost.elapsed() > RECOVERY => return Err(error),
+                Err(_) => {}
+            }
             return Ok(false);
         };
         let (picture, mouse) = match self.acquire(&duplication, timeout) {
@@ -94,6 +96,7 @@ impl Duplication {
             Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(false),
             Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST => {
                 self.duplication = None;
+                self.lost = Instant::now();
                 return Ok(false);
             }
             Err(error) => return Err(error),
@@ -123,9 +126,14 @@ impl Duplication {
         }
         let picture = info.LastPresentTime != 0;
         let copied = match resource {
-            Some(resource) if picture => resource.cast().map(|desktop| {
+            Some(resource) if picture => resource.cast().and_then(|desktop| {
+                // With another size the region would be in another place, showing what nobody chose.
+                if size(&desktop) != (self.monitor.width, self.monitor.height) {
+                    return Err(DXGI_ERROR_ACCESS_LOST.into());
+                }
                 let area = self.region.relative_to(self.monitor);
                 self.gpu.crop(&desktop, area, &self.clean);
+                Ok(())
             }),
             _ => Ok(()),
         };
@@ -145,7 +153,8 @@ impl Duplication {
             context.CopyResource(&self.canvas, &self.clean);
             let surface: IDXGISurface1 = self.canvas.cast()?;
             let canvas = surface.GetDC(false)?;
-            let drawn = DrawIconEx(
+            // Fails if its app has just destroyed the cursor, which is no reason to stop sharing.
+            let _ = DrawIconEx(
                 canvas,
                 cursor.x - self.region.x,
                 cursor.y - self.region.y,
@@ -157,11 +166,35 @@ impl Duplication {
                 DI_NORMAL,
             );
             surface.ReleaseDC(None)?;
-            drawn?;
             context.CopyResource(target, &self.canvas);
         }
         Ok(())
     }
+}
+
+/// `None` while Windows shows something no app can capture: it refuses until the user is back on the desktop.
+fn duplicate(gpu: &Gpu) -> Result<Option<IDXGIOutputDuplication>> {
+    let duplication = match unsafe {
+        gpu.device.GetDeviceRemovedReason()?;
+        gpu.output.DuplicateOutput(&gpu.device)
+    } {
+        Ok(duplication) => duplication,
+        Err(error) if [E_ACCESSDENIED, DXGI_ERROR_SESSION_DISCONNECTED].contains(&error.code()) => {
+            return Ok(None)
+        }
+        Err(error) => return Err(error),
+    };
+    // shortcut: the picture comes unrotated, turn it when a vertical monitor has to be supported.
+    if is_rotated(unsafe { duplication.GetDesc() }.Rotation) {
+        return Err(Error::new(E_NOTIMPL, "rotated monitors are not supported"));
+    }
+    Ok(Some(duplication))
+}
+
+fn size(texture: &ID3D11Texture2D) -> (i32, i32) {
+    let mut description = D3D11_TEXTURE2D_DESC::default();
+    unsafe { texture.GetDesc(&mut description) };
+    (description.Width as i32, description.Height as i32)
 }
 
 /// The corner of the cursor picture, measured from the corner of the desktop.

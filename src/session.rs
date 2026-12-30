@@ -9,6 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::canvas::{px, Graphics, FADE_MILLISECONDS};
 use crate::frame::Frame;
+use crate::gpu::can_capture;
 use crate::mirror;
 use crate::monitor::Monitor;
 use crate::pill::Pill;
@@ -22,7 +23,7 @@ use crate::{app, instance_name, window};
 /// Starts this program as a session.
 pub const ARGUMENT: &str = "--session";
 
-const CLASS: &str = "ShareZoneSession";
+const CLASS: &str = "PickyZoneSession";
 const PAUSE_SHORTCUT: i32 = 1;
 const FADE_TIMER: usize = 1;
 
@@ -46,8 +47,8 @@ struct Session {
     frame: Option<Frame>,
     pill: Option<Pill>,
     sharing: Option<Sharing>,
-    /// The one chosen when it started.
-    shortcut: Shortcut,
+    /// The one for the pause, chosen when it started. `None` while it does not work.
+    pause_shortcut: Option<Shortcut>,
 }
 
 /// Tells the open session that the shortcut was pressed. False if there is none.
@@ -55,9 +56,13 @@ pub fn wake() -> bool {
     window::post_to(CLASS, WAKE)
 }
 
-/// Asks the open session, if any, to end.
-pub fn close() {
-    window::post_to(CLASS, WM_CLOSE);
+/// Asks the open session to end. False if there is none.
+pub fn close() -> bool {
+    window::post_to(CLASS, WM_CLOSE)
+}
+
+pub fn is_open() -> bool {
+    window::find(CLASS).is_some()
 }
 
 pub fn run() -> Result<()> {
@@ -72,25 +77,29 @@ pub fn run() -> Result<()> {
             frame: None,
             pill: None,
             sharing: None,
-            shortcut: settings::shortcut(),
+            pause_shortcut: None,
         };
         session.open_selector()?;
         Ok(session)
     });
     if ran.is_err() {
-        app::report_failure();
+        app::report(app::SHARE_FAILED);
     }
     ran
 }
 
-/// Only while sharing, so other apps can use it the rest of the time.
-fn register_shortcut(window: HWND, shortcut: Shortcut) {
+/// Only while sharing, so other apps can use it the rest of the time. `None` if one of them has it.
+fn register_pause(window: HWND) -> Option<Shortcut> {
+    let shortcut = settings::shortcut();
     let modifiers = shortcut.modifiers() | MOD_NOREPEAT;
     if let Err(error) =
         unsafe { RegisterHotKey(Some(window), PAUSE_SHORTCUT, modifiers, b'X'.into()) }
     {
         eprintln!("another app uses {}: {error}", shortcut.pause_keys());
+        app::report(app::PAUSE_TAKEN);
+        return None;
     }
+    Some(shortcut)
 }
 
 fn quit() {
@@ -161,14 +170,18 @@ impl Session {
         };
         let monitor = selector.monitor();
         let first = self.sharing.is_none();
+        // Asked before touching what is shared, so the call goes on.
+        if can_capture(monitor.handle).is_ok_and(|can| !can) {
+            app::report(app::ROTATED);
+            self.close_selector();
+            return;
+        }
         settings::set_last_region(region, monitor.bounds);
         match self.share(monitor, region) {
             Ok(()) => self.decorate(first),
             Err(error) => {
                 eprintln!("could not share the zone: {error}");
-                if first {
-                    app::report_failure();
-                }
+                app::report(app::SHARE_FAILED);
             }
         }
         self.close_selector();
@@ -179,7 +192,7 @@ impl Session {
             Some(sharing) => sharing.show(monitor, region),
             None => {
                 self.sharing = Some(Sharing::start(self.window, monitor, region)?);
-                register_shortcut(self.window, self.shortcut);
+                self.pause_shortcut = register_pause(self.window);
                 Ok(())
             }
         }
@@ -205,7 +218,7 @@ impl Session {
             monitor,
             region,
             paused,
-            self.shortcut,
+            self.pause_shortcut,
         )
         .map_err(|error| eprintln!("could not show the buttons: {error}"))
         .ok();
@@ -247,7 +260,10 @@ impl Session {
         };
         match sharing.stay_outside() {
             Ok(true) => self.decorate(false),
-            Ok(false) => quit(),
+            Ok(false) => {
+                app::report(app::MONITOR_CHANGED);
+                quit();
+            }
             Err(error) => eprintln!("could not move the shared window: {error}"),
         }
     }
@@ -269,7 +285,7 @@ impl window::Handler for Session {
             WM_TIMER => self.selector_gone(),
             mirror::ENDED => {
                 if wparam.0 != 0 {
-                    app::report_failure();
+                    app::report(app::SHARE_FAILED);
                 }
                 quit();
             }

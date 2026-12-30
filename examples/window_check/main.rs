@@ -9,10 +9,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use graphics_capture::GraphicsCapture;
-use sharezone::gpu::Gpu;
-use sharezone::monitor::Monitor;
-use sharezone::region::{Region, Zone};
-use sharezone::sharing::Sharing;
+use pickyzone::gpu::Gpu;
+use pickyzone::monitor::Monitor;
+use pickyzone::region::{Region, Zone};
+use pickyzone::sharing::Sharing;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::{

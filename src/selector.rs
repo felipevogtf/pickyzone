@@ -22,7 +22,7 @@ use crate::text;
 use crate::theme::{Theme, DIM};
 use crate::window::{self, exclude_from_capture, Handler, Window};
 
-const CLASS: PCWSTR = w!("ShareZoneSelector");
+const CLASS: PCWSTR = w!("PickyZoneSelector");
 
 pub struct Selector {
     window: Window<Picker>,

@@ -26,6 +26,9 @@ pub struct Text {
     /// `{old}` is the shortcut that goes on working.
     pub shortcut_kept: &'static str,
     pub share_failed: &'static str,
+    pub pause_taken: &'static str,
+    pub rotated: &'static str,
+    pub monitor_changed: &'static str,
 }
 
 const SPANISH: Text = Text {
@@ -44,11 +47,14 @@ const SPANISH: Text = Text {
     shortcut: "Atajo",
     start_with_windows: "Iniciar con Windows",
     exit: "Salir",
-    welcome: "ShareZone está en la bandeja. Presiona {keys} para elegir una zona.",
+    welcome: "PickyZone está en la bandeja. Presiona {keys} para elegir una zona.",
     shortcut_taken:
-        "Otra app usa {keys}. Puedes elegir otro atajo en el menú del icono de ShareZone.",
+        "Otra app usa {keys}. Puedes elegir otro atajo en el menú del icono de PickyZone.",
     shortcut_kept: "Otra app usa {keys}. Sigue funcionando {old}.",
     share_failed: "No se pudo compartir la zona.",
+    pause_taken: "Otra app usa {keys}. Para pausar, usa el botón junto a la zona.",
+    rotated: "Todavía no se puede compartir desde un monitor girado.",
+    monitor_changed: "Se dejó de compartir porque el monitor cambió.",
 };
 
 const ENGLISH: Text = Text {
@@ -67,10 +73,13 @@ const ENGLISH: Text = Text {
     shortcut: "Shortcut",
     start_with_windows: "Start with Windows",
     exit: "Exit",
-    welcome: "ShareZone is in the tray. Press {keys} to choose a zone.",
-    shortcut_taken: "Another app uses {keys}. You can choose another shortcut in the menu of the ShareZone icon.",
+    welcome: "PickyZone is in the tray. Press {keys} to choose a zone.",
+    shortcut_taken: "Another app uses {keys}. You can choose another shortcut in the menu of the PickyZone icon.",
     shortcut_kept: "Another app uses {keys}. {old} goes on working.",
     share_failed: "Could not share the zone.",
+    pause_taken: "Another app uses {keys}. To pause, use the button next to the zone.",
+    rotated: "Sharing from a rotated monitor is not possible yet.",
+    monitor_changed: "Sharing stopped because the monitor changed.",
 };
 
 pub fn strings() -> &'static Text {

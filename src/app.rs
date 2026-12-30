@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::env;
 use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Result, PCWSTR};
@@ -14,7 +14,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::Threading::DETACHED_PROCESS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, PostQuitMessage, RegisterWindowMessageW, WM_APP, WM_CLOSE, WM_HOTKEY,
+    AllowSetForegroundWindow, KillTimer, PostQuitMessage, RegisterWindowMessageW, SetTimer, WM_APP,
+    WM_CLOSE, WM_HOTKEY, WM_TIMER,
 };
 
 use crate::settings::{self, Shortcut};
@@ -22,12 +23,23 @@ use crate::tray::{self, Tray};
 use crate::window::Deferred;
 use crate::{autostart, instance_name, session, text, window};
 
-const CLASS: &str = "ShareZone";
+const CLASS: &str = "PickyZone";
 
 /// Another copy was started. `tray::CALLBACK` is `WM_APP + 1`.
 const ACTIVATE: u32 = WM_APP + 2;
-/// The session could not share.
-const SHARE_FAILED: u32 = WM_APP + 3;
+/// What a session may `report`.
+pub const SHARE_FAILED: u32 = WM_APP + 3;
+pub const PAUSE_TAKEN: u32 = WM_APP + 4;
+pub const ROTATED: u32 = WM_APP + 5;
+pub const MONITOR_CHANGED: u32 = WM_APP + 6;
+
+const TRAY_TIMER: usize = 1;
+const TRAY_MILLISECONDS: u32 = 2000;
+const SESSION_TIMER: usize = 2;
+const SESSION_MILLISECONDS: u32 = 30;
+
+/// Far more than a session takes to open its window or to end.
+const SESSION_PATIENCE: Duration = Duration::from_secs(5);
 
 /// A double click on the icon, or Enter on it, can arrive as two clicks: the second would close the selector.
 const REPEATED_CLICK: Duration = Duration::from_millis(500);
@@ -44,6 +56,9 @@ struct App {
     /// Where the menu was asked for.
     menu_at: Option<POINT>,
     clicked: Option<Instant>,
+    /// The last one opened, and when it was found without a window: starting or ending.
+    session: Option<Child>,
+    waiting_since: Option<Instant>,
 }
 
 pub fn run() -> Result<()> {
@@ -57,7 +72,10 @@ pub fn run() -> Result<()> {
             registered: false,
             menu_at: None,
             clicked: None,
+            session: None,
+            waiting_since: None,
         };
+        app.add_icon();
         app.start();
         Ok(app)
     })
@@ -70,9 +88,9 @@ pub fn activate_running() {
     }
 }
 
-/// Tells the user, through the icon, that the zone could not be shared.
-pub fn report_failure() {
-    window::post_to(CLASS, SHARE_FAILED);
+/// Tells the user, through the icon, what happened to the session.
+pub fn report(problem: u32) {
+    window::post_to(CLASS, problem);
 }
 
 impl App {
@@ -132,11 +150,73 @@ impl App {
         }
     }
 
-    fn choose_zone(&self) {
-        if !session::wake() {
-            if let Err(error) = open_session() {
+    fn add_icon(&self) {
+        let added = self.tray.as_ref().is_none_or(Tray::add);
+        if added {
+            self.stop_timer(TRAY_TIMER);
+        } else {
+            self.start_timer(TRAY_TIMER, TRAY_MILLISECONDS);
+        }
+    }
+
+    fn start_timer(&self, timer: usize, milliseconds: u32) {
+        if unsafe { SetTimer(Some(self.window), timer, milliseconds, None) } == 0 {
+            eprintln!("could not start a timer");
+        }
+    }
+
+    fn stop_timer(&self, timer: usize) {
+        // Fails when it was not running.
+        let _ = unsafe { KillTimer(Some(self.window), timer) };
+    }
+
+    fn choose_zone(&mut self) {
+        if session::wake() {
+            return;
+        }
+        if self.running_session().is_some() {
+            // Only one can run: if this one is ending, the next has to wait.
+            self.waiting_since.get_or_insert_with(Instant::now);
+            self.start_timer(SESSION_TIMER, SESSION_MILLISECONDS);
+            return;
+        }
+        match open_session() {
+            Ok(session) => self.session = Some(session),
+            Err(error) => {
                 eprintln!("could not start sharing: {error}");
                 self.notify(text::strings().share_failed);
+            }
+        }
+    }
+
+    fn running_session(&mut self) -> Option<&mut Child> {
+        self.session
+            .as_mut()
+            .and_then(|session| matches!(session.try_wait(), Ok(None)).then_some(session))
+    }
+
+    /// Until the session without a window opens one, because it was starting, or ends.
+    fn wait_for_session(&mut self) {
+        let overdue = self
+            .waiting_since
+            .is_some_and(|since| since.elapsed() > SESSION_PATIENCE);
+        let opened = session::is_open();
+        if !opened && !overdue && self.running_session().is_some() {
+            return;
+        }
+        self.stop_timer(SESSION_TIMER);
+        self.waiting_since = None;
+        if !opened {
+            self.end_session();
+            self.choose_zone();
+        }
+    }
+
+    /// Only for one without a window, that cannot be asked to close.
+    fn end_session(&mut self) {
+        if let Some(session) = self.running_session() {
+            if let Err(error) = session.kill().and_then(|()| session.wait()) {
+                eprintln!("could not end the session: {error}");
             }
         }
     }
@@ -165,7 +245,9 @@ impl App {
     }
 
     fn exit(&mut self) {
-        session::close();
+        if !session::close() {
+            self.end_session();
+        }
         // While the window is still there.
         self.tray = None;
         unsafe { PostQuitMessage(0) };
@@ -195,12 +277,16 @@ impl window::Handler for App {
                 None => {}
             },
             SHARE_FAILED => self.notify(text::strings().share_failed),
-            WM_CLOSE => self.exit(),
-            _ if message == self.taskbar_created => {
-                if let Some(tray) = &self.tray {
-                    tray.add();
-                }
+            PAUSE_TAKEN => {
+                let keys = self.shortcut.pause_keys();
+                self.notify(&text::strings().pause_taken.replace("{keys}", &keys));
             }
+            ROTATED => self.notify(text::strings().rotated),
+            MONITOR_CHANGED => self.notify(text::strings().monitor_changed),
+            WM_TIMER if wparam.0 == TRAY_TIMER => self.add_icon(),
+            WM_TIMER if wparam.0 == SESSION_TIMER => self.wait_for_session(),
+            WM_CLOSE => self.exit(),
+            _ if message == self.taskbar_created => self.add_icon(),
             _ => return false,
         }
         true
@@ -211,7 +297,7 @@ impl window::Handler for App {
     }
 }
 
-fn open_session() -> std::io::Result<()> {
+fn open_session() -> std::io::Result<Child> {
     let session = Command::new(env::current_exe()?)
         .arg(session::ARGUMENT)
         .creation_flags(DETACHED_PROCESS.0)
@@ -220,5 +306,5 @@ fn open_session() -> std::io::Result<()> {
     if let Err(error) = unsafe { AllowSetForegroundWindow(session.id()) } {
         eprintln!("the session may open without the keyboard: {error}");
     }
-    Ok(())
+    Ok(session)
 }

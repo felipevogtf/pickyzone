@@ -47,7 +47,7 @@ impl Sharing {
             let window = HWND(window as _);
             if let Err(error) = work(window, &received) {
                 eprintln!("the sharing stopped: {error}");
-                mirror::notify_end(HWND(owner as _), window, true);
+                mirror::notify_end(HWND(owner as _), true);
             }
         });
         let sharing = Self {
@@ -178,14 +178,23 @@ fn work(window: HWND, commands: &Receiver<Command>) -> Result<()> {
                 Ok(command) => command,
                 Err(_) => return Ok(()),
             },
-            Some((capture, screen)) => match commands.try_recv() {
-                Ok(command) => command,
-                Err(TryRecvError::Disconnected) => return Ok(()),
-                Err(TryRecvError::Empty) => {
-                    copy(capture, screen)?;
-                    continue;
+            Some((capture, screen)) => {
+                let start = Instant::now();
+                let changed = capture.copy_next(screen.buffer(), PATIENCE)?;
+                // Asked before showing it: what was copied after pausing must not be seen.
+                match commands.try_recv() {
+                    Ok(command) => command,
+                    Err(TryRecvError::Disconnected) => return Ok(()),
+                    Err(TryRecvError::Empty) => {
+                        if changed {
+                            screen.show()?;
+                        }
+                        // Whatever changes meanwhile comes together in the next frame.
+                        thread::sleep(FRAME_INTERVAL.saturating_sub(start.elapsed()));
+                        continue;
+                    }
                 }
-            },
+            }
         };
         match command {
             Command::Show(monitor, region) => {
@@ -206,14 +215,4 @@ fn work(window: HWND, commands: &Receiver<Command>) -> Result<()> {
             }
         }
     }
-}
-
-fn copy(capture: &mut Duplication, screen: &Screen) -> Result<()> {
-    let start = Instant::now();
-    if capture.copy_next(screen.buffer(), PATIENCE)? {
-        screen.show()?;
-    }
-    // Whatever changes meanwhile comes together in the next frame.
-    thread::sleep(FRAME_INTERVAL.saturating_sub(start.elapsed()));
-    Ok(())
 }
