@@ -19,7 +19,7 @@ use crate::monitor::Monitor;
 use crate::region::Region;
 use crate::session;
 use crate::text;
-use crate::theme::{Theme, DIM};
+use crate::theme::{Theme, DANGER, DIM};
 use crate::window::{self, exclude_from_capture, Handler, Window};
 
 const CLASS: PCWSTR = w!("PickyZoneSelector");
@@ -196,10 +196,16 @@ impl Picker {
         };
         let dragged = self.drag.as_ref().and_then(|drag| drag.region);
         let shown = dragged.unwrap_or(self.highlighted).relative_to(origin);
+        // Red: letting go now would share nothing.
+        let border = if shown.is_shareable() {
+            self.theme.accent
+        } else {
+            DANGER
+        };
         self.canvas.draw(|paint| {
             paint.fill(all, 0.0, DIM);
             paint.clear(shown);
-            paint.stroke(shown, 0.0, 2.0 * scale, self.theme.accent);
+            paint.stroke(shown, 0.0, 2.0 * scale, border);
             if let Some(region) = dragged {
                 self.draw_size(paint, region)?;
             }
@@ -213,7 +219,10 @@ impl Picker {
         let monitor = self.monitor.bounds;
         let region = region.relative_to(monitor);
         let size = 13.0 * scale;
-        let text = format!("{} × {}", region.width, region.height);
+        let mut text = format!("{} × {}", region.width, region.height);
+        if !region.is_shareable() {
+            text = format!("{text} · {}", text::strings().too_small);
+        }
         let (text_width, text_height) = self.canvas.measure(&text, size)?;
         let width = text_width + px(20.0, scale);
         let height = text_height + px(10.0, scale);

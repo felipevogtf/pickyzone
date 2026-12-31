@@ -283,6 +283,8 @@ mod tests {
         assert!(!Region::dragged(bounds, (5, 5), (5, 5), false).is_shareable());
         assert!(!Region::dragged(bounds, (0, 0), (500, 80), false).is_shareable());
         assert!(Region::dragged(bounds, (0, 0), (159, 89), false).is_shareable());
+        assert!(!region(0, 0, 158, 90).is_shareable());
+        assert!(!region(0, 0, 160, 88).is_shareable());
     }
 
     #[test]
