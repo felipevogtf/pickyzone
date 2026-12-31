@@ -69,7 +69,7 @@ Para actualizarla, ejecuta el instalador nuevo: tus ajustes se mantienen. Para d
 2. Elige **Izquierda**, **Centro** o **Derecha**, o arrastra sobre la parte que quieras.
 3. En tu llamada, elige compartir una **ventana** y selecciona **Zona compartida**.
 
-Un borde marca lo que se está compartiendo. Los botones de al lado pausan, cambian la zona o dejan de compartir. Puedes cambiar de zona sin volver a compartir en la llamada.
+Un borde marca lo que se está compartiendo. Los botones de al lado pausan, cambian la zona, la mueven o dejan de compartir. Para moverla, mantén apretado el botón de las cuatro flechas y arrastra: los demás ven la última imagen hasta que sueltas, y <kbd>Esc</kbd> la devuelve a su lugar. Puedes cambiar o mover la zona sin volver a compartir en la llamada.
 
 ## Atajos de teclado
 
@@ -115,7 +115,7 @@ El texto completo está en la [política de privacidad](PRIVACY.es.md).
 
 **No veo «Zona compartida» en la llamada.** Elige primero la zona: la ventana existe solo mientras compartes. Después búscala entre las ventanas, no entre las pantallas.
 
-**¿Qué ven los demás en pausa?** La última imagen antes de pausar. Elegir otra zona termina la pausa.
+**¿Qué ven los demás en pausa?** La última imagen antes de pausar. Elegir otra zona termina la pausa; moverla, no.
 
 **¿Puedo compartir un monitor en vertical?** Todavía no. PickyZone te avisa si el monitor está girado.
 

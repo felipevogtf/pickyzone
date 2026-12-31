@@ -8,9 +8,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     FindWindowW, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, LoadCursorW,
-    PostMessageW, RegisterClassW, SetWindowDisplayAffinity, SetWindowLongPtrW, GWLP_USERDATA,
-    IDC_ARROW, MSG, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CLOSE, WM_DISPLAYCHANGE, WNDCLASSW,
-    WS_POPUP,
+    PostMessageW, RegisterClassW, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    GWLP_USERDATA, IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_CLOSE, WM_DISPLAYCHANGE, WNDCLASSW, WS_POPUP,
 };
 
 use crate::instance_name;
@@ -117,6 +117,14 @@ pub fn pump() {
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         unsafe { DispatchMessageW(&message) };
+    }
+}
+
+/// Keeps its size, its place among the others and the keyboard where it was.
+pub fn move_to(window: HWND, at: Region) {
+    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    if let Err(error) = unsafe { SetWindowPos(window, None, at.x, at.y, 0, 0, flags) } {
+        eprintln!("could not move a window: {error}");
     }
 }
 

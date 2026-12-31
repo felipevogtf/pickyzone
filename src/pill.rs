@@ -2,6 +2,7 @@
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::SystemServices::MK_LBUTTON;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
@@ -18,7 +19,7 @@ use crate::region::Region;
 use crate::session;
 use crate::settings::{self, Shortcut};
 use crate::text;
-use crate::theme::{Theme, DANGER, DANGER_PRESSED, WHITE};
+use crate::theme::{Color, Theme, DANGER, DANGER_PRESSED, WHITE};
 use crate::window::{self, exclude_from_capture, Handler, Window};
 
 const CLASS: PCWSTR = w!("PickyZonePill");
@@ -34,7 +35,8 @@ const GAP: f32 = 8.0;
 /// The buttons, from top to bottom.
 const PAUSE: usize = 0;
 const CHANGE_ZONE: usize = 1;
-const STOP: usize = 2;
+const MOVE: usize = 2;
+const STOP: usize = 3;
 
 const HINT_TIMER: usize = 1;
 const HINT_MILLISECONDS: u32 = 6000;
@@ -60,9 +62,9 @@ impl Pill {
         let padding = px(PADDING, scale);
         let spacing = px(SPACING, scale);
         let width = button + 2 * padding;
-        let height = 3 * button + 2 * spacing + 2 * padding;
+        let height = 4 * button + 3 * spacing + 2 * padding;
         let bounds = region.beside(monitor.bounds, width, height, px(GAP, scale));
-        let buttons = [PAUSE, CHANGE_ZONE, STOP].map(|index| Region {
+        let buttons = [PAUSE, CHANGE_ZONE, MOVE, STOP].map(|index| Region {
             x: padding,
             y: padding + index as i32 * (button + spacing),
             width: button,
@@ -81,8 +83,12 @@ impl Pill {
                 bounds,
                 buttons,
                 paused,
+                movable: (region.width, region.height)
+                    != (monitor.bounds.width, monitor.bounds.height),
                 hovered: None,
                 pressed: None,
+                grabbed: (0, 0),
+                offset: (0, 0),
                 label: None,
                 pause_shortcut,
             };
@@ -91,6 +97,15 @@ impl Pill {
         })?;
         let _ = unsafe { ShowWindow(window.handle(), SW_SHOWNOACTIVATE) };
         Ok(Self { window })
+    }
+
+    pub fn handle(&self) -> HWND {
+        self.window.handle()
+    }
+
+    /// How far the move button has been dragged.
+    pub fn offset(&self) -> (i32, i32) {
+        self.window.handler().borrow().offset
     }
 
     /// Says for a while which window to share.
@@ -123,10 +138,15 @@ struct Buttons {
     /// On the screen.
     bounds: Region,
     /// Inside the window.
-    buttons: [Region; 3],
+    buttons: [Region; 4],
     paused: bool,
+    /// False when the region fills the monitor: there is nowhere to move it.
+    movable: bool,
     hovered: Option<usize>,
     pressed: Option<usize>,
+    /// Where the pointer took the move button, inside the window, and how far it went since.
+    grabbed: (i32, i32),
+    offset: (i32, i32),
     label: Option<Label>,
     pause_shortcut: Option<Shortcut>,
 }
@@ -156,14 +176,22 @@ impl Buttons {
                     };
                     paint.fill(area, 8.0 * scale, background);
                 }
-                // Glyphs of Segoe Fluent Icons: pause or play, crop, stop.
+                // Glyphs of Segoe Fluent Icons: pause or play, crop, move, stop.
                 let glyph = match index {
                     PAUSE if self.paused => "\u{E768}",
                     PAUSE => "\u{E769}",
                     CHANGE_ZONE => "\u{E7A8}",
+                    MOVE => "\u{E7C2}",
                     _ => "\u{E71A}",
                 };
-                let color = if danger { WHITE } else { theme.text };
+                let color = match index {
+                    MOVE if !self.movable => Color {
+                        a: 0.35,
+                        ..theme.text
+                    },
+                    _ if danger => WHITE,
+                    _ => theme.text,
+                };
                 paint.icon(glyph, area, 16.0 * scale, color)?;
             }
             Ok(())
@@ -178,7 +206,10 @@ impl Buttons {
 
     fn button_at(&self, lparam: LPARAM) -> Option<usize> {
         let at = point(lparam);
-        self.buttons.iter().position(|button| button.contains(at))
+        self.buttons
+            .iter()
+            .position(|button| button.contains(at))
+            .filter(|&button| button != MOVE || self.movable)
     }
 
     fn hover(&mut self, button: Option<usize>) {
@@ -206,6 +237,7 @@ impl Buttons {
             ),
             // The other process has it, and may have changed it meanwhile.
             CHANGE_ZONE => (strings.change_zone, Some(settings::zone_shortcut().name())),
+            MOVE => (strings.move_zone, None),
             _ => (strings.stop, None),
         };
         let explanation = keys.map_or(name.to_string(), |keys| format!("{name}  {keys}"));
@@ -226,11 +258,28 @@ impl Buttons {
             .ok();
     }
 
+    /// The window follows the pointer, so the button stays under it. The session moves the region.
+    fn drag(&mut self, lparam: LPARAM) {
+        let at = point(lparam);
+        let step = (at.0 - self.grabbed.0, at.1 - self.grabbed.1);
+        if step == (0, 0) {
+            return;
+        }
+        self.offset.0 += step.0;
+        self.offset.1 += step.1;
+        self.bounds.x += step.0;
+        self.bounds.y += step.1;
+        window::move_to(self.window, self.bounds);
+        window::notify(self.owner, session::MOVING, self.window);
+    }
+
     fn release(&mut self, button: Option<usize>) {
         let pressed = self.pressed.take();
         // Fails when the capture is already gone.
         let _ = unsafe { ReleaseCapture() };
-        if let Some(index) = pressed.filter(|_| pressed == button) {
+        if pressed == Some(MOVE) {
+            window::notify(self.owner, session::MOVED, self.window);
+        } else if let Some(index) = pressed.filter(|_| pressed == button) {
             let message = match index {
                 PAUSE => session::PAUSE,
                 CHANGE_ZONE => session::WAKE,
@@ -246,8 +295,15 @@ impl Buttons {
 }
 
 impl Handler for Buttons {
-    fn handle(&mut self, message: u32, _: WPARAM, lparam: LPARAM) -> bool {
+    fn handle(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         match message {
+            // Let go where this window could not know, such as the lock screen.
+            WM_MOUSEMOVE if self.pressed == Some(MOVE) && wparam.0 & MK_LBUTTON.0 as usize == 0 => {
+                self.pressed = None;
+                let _ = unsafe { ReleaseCapture() };
+                window::notify(self.owner, session::MOVE_CANCELLED, self.window);
+            }
+            WM_MOUSEMOVE if self.pressed == Some(MOVE) => self.drag(lparam),
             WM_MOUSEMOVE => {
                 let mut leave = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -264,11 +320,23 @@ impl Handler for Buttons {
             WM_LBUTTONDOWN => {
                 self.pressed = self.button_at(lparam);
                 unsafe { SetCapture(self.window) };
+                if self.pressed == Some(MOVE) {
+                    self.label = None;
+                    self.grabbed = point(lparam);
+                    window::notify(self.owner, session::MOVING, self.window);
+                }
                 self.redraw();
             }
-            WM_LBUTTONUP => self.release(self.button_at(lparam)),
+            WM_LBUTTONUP => {
+                if self.pressed == Some(MOVE) {
+                    self.drag(lparam);
+                }
+                self.release(self.button_at(lparam));
+            }
             WM_CAPTURECHANGED => {
-                self.pressed = None;
+                if self.pressed.take() == Some(MOVE) {
+                    window::notify(self.owner, session::MOVE_CANCELLED, self.window);
+                }
                 self.redraw();
             }
             WM_TIMER => {

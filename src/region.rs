@@ -93,6 +93,17 @@ impl Region {
         }
     }
 
+    /// Moved by an offset, without leaving `bounds`.
+    pub fn moved(self, bounds: Region, (x, y): (i32, i32)) -> Region {
+        Region {
+            x: (self.x + x).min(bounds.right() - self.width).max(bounds.x),
+            y: (self.y + y)
+                .min(bounds.bottom() - self.height)
+                .max(bounds.y),
+            ..self
+        }
+    }
+
     pub fn is_shareable(self) -> bool {
         self.width >= SMALLEST.0 && self.height >= SMALLEST.1
     }
@@ -283,6 +294,27 @@ mod tests {
         assert!(!Region::dragged(bounds, (5, 5), (5, 5), false).is_shareable());
         assert!(!Region::dragged(bounds, (0, 0), (500, 80), false).is_shareable());
         assert!(Region::dragged(bounds, (0, 0), (159, 89), false).is_shareable());
+        assert!(!region(0, 0, 158, 90).is_shareable());
+        assert!(!region(0, 0, 160, 88).is_shareable());
+    }
+
+    #[test]
+    fn moves_without_leaving_the_monitor() {
+        let bounds = region(-1920, 200, 1920, 1080);
+        let zone = region(-1000, 400, 640, 360);
+        for (by, expected) in [
+            ((0, 0), (-1000, 400)),
+            ((-30, 50), (-1030, 450)),
+            ((5000, 5000), (-640, 920)),
+            ((-5000, -5000), (-1920, 200)),
+        ] {
+            assert_eq!(
+                zone.moved(bounds, by),
+                region(expected.0, expected.1, 640, 360),
+                "{by:?}"
+            );
+        }
+        assert_eq!(bounds.moved(bounds, (10, -10)), bounds);
     }
 
     #[test]

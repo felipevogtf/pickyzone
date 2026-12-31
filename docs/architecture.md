@@ -24,6 +24,10 @@ The program runs as separate processes. `app` stays in memory with the tray icon
 | `src/region.rs` | Which part of a monitor is shared, and where things go around it. No Windows here |
 | `src/window.rs` | The windows and how their messages reach the code |
 
+## Moving the zone
+
+The picture is held from the moment the button goes down until it is let go, so nothing the zone crosses on its way reaches the call. The size does not change, so the shared window and its swap chain stay. The buttons never have the keyboard: Esc is a global shortcut, registered only while the zone is being moved.
+
 ## Recording a shortcut
 
 While the panel waits for a combination, a low-level keyboard hook keeps the keys from Windows and from the shortcuts of this program: Win would open the Start menu otherwise. It exists only then, takes only what is typed while the panel has the keyboard, and ends with the keys up, when the panel loses the keyboard or after 10 seconds without a key.

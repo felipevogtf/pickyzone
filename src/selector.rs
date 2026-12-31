@@ -5,12 +5,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::SystemServices::MK_SHIFT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_DELETE, VK_ESCAPE, VK_LEFT, VK_NUMPAD1,
-    VK_NUMPAD3, VK_RETURN, VK_RIGHT,
+    VK_NUMPAD3, VK_RETURN, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, LoadCursorW, SetCursor, SetForegroundWindow, ShowWindow,
     IDC_ARROW, IDC_CROSS, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CLOSE,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
@@ -19,7 +19,7 @@ use crate::monitor::Monitor;
 use crate::region::Region;
 use crate::session;
 use crate::text;
-use crate::theme::{Theme, DIM};
+use crate::theme::{Theme, DANGER, DIM};
 use crate::window::{self, exclude_from_capture, Handler, Window};
 
 const CLASS: PCWSTR = w!("PickyZoneSelector");
@@ -137,6 +137,7 @@ struct Picker {
 
 struct Drag {
     from: (i32, i32),
+    to: (i32, i32),
     /// `None` until the pointer moves.
     region: Option<Region>,
 }
@@ -196,10 +197,16 @@ impl Picker {
         };
         let dragged = self.drag.as_ref().and_then(|drag| drag.region);
         let shown = dragged.unwrap_or(self.highlighted).relative_to(origin);
+        // Red: letting go now would share nothing.
+        let border = if shown.is_shareable() {
+            self.theme.accent
+        } else {
+            DANGER
+        };
         self.canvas.draw(|paint| {
             paint.fill(all, 0.0, DIM);
             paint.clear(shown);
-            paint.stroke(shown, 0.0, 2.0 * scale, self.theme.accent);
+            paint.stroke(shown, 0.0, 2.0 * scale, border);
             if let Some(region) = dragged {
                 self.draw_size(paint, region)?;
             }
@@ -213,7 +220,10 @@ impl Picker {
         let monitor = self.monitor.bounds;
         let region = region.relative_to(monitor);
         let size = 13.0 * scale;
-        let text = format!("{} × {}", region.width, region.height);
+        let mut text = format!("{} × {}", region.width, region.height);
+        if !region.is_shareable() {
+            text = format!("{text} · {}", text::strings().too_small);
+        }
         let (text_width, text_height) = self.canvas.measure(&text, size)?;
         let width = text_width + px(20.0, scale);
         let height = text_height + px(10.0, scale);
@@ -371,6 +381,7 @@ impl Picker {
         if self.pressed.is_none() && !self.card.area.contains(self.inside(point)) {
             self.drag = Some(Drag {
                 from: point,
+                to: point,
                 region: None,
             });
         }
@@ -380,6 +391,7 @@ impl Picker {
     fn pointer_moved(&mut self, point: (i32, i32), shift: bool) {
         let bounds = self.monitor.bounds;
         if let Some(drag) = &mut self.drag {
+            drag.to = point;
             // A click alone draws nothing.
             if drag.region.is_none() && point == drag.from {
                 return;
@@ -479,6 +491,12 @@ impl Handler for Picker {
             }
             WM_CLOSE => self.finish(session::CANCELLED),
             _ if self.done => return false,
+            // Shift changes the zone even with the pointer still.
+            WM_KEYDOWN | WM_KEYUP if wparam.0 == usize::from(VK_SHIFT.0) => {
+                if let Some(to) = self.drag.as_ref().map(|drag| drag.to) {
+                    self.pointer_moved(to, message == WM_KEYDOWN);
+                }
+            }
             WM_KEYDOWN => self.key(VIRTUAL_KEY(wparam.0 as u16)),
             WM_MOUSEMOVE => self.pointer_moved(self.point(lparam), shift),
             WM_LBUTTONDOWN => self.press(self.point(lparam)),

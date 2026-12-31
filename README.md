@@ -67,7 +67,7 @@ To update it, run the new installer: your settings stay. To uninstall it, use **
 2. Pick **Left**, **Center** or **Right**, or drag over the part you want.
 3. In your call, choose to share a **window** and pick **Shared zone**.
 
-A border marks what is being shared. The buttons next to it pause, change the zone or stop. You can change the zone without sharing again in the call.
+A border marks what is being shared. The buttons next to it pause, change the zone, move it or stop. To move it, hold the button with four arrows and drag: the others see the last picture until you let go, and <kbd>Esc</kbd> puts it back. You can change or move the zone without sharing again in the call.
 
 ## Keyboard shortcuts
 
@@ -113,7 +113,7 @@ The full text is in the [privacy policy](PRIVACY.md).
 
 **I do not see "Shared zone" in the call.** Choose the zone first: the window exists only while you share. Then look for it among the windows, not the screens.
 
-**What do the others see while it is paused?** The last picture before the pause. Choosing another zone ends the pause.
+**What do the others see while it is paused?** The last picture before the pause. Choosing another zone ends the pause; moving it does not.
 
 **Can I share a monitor in portrait?** Not yet. PickyZone tells you when the monitor is rotated.
 
