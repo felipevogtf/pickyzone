@@ -27,8 +27,9 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, PeekMessageW, MSG, PM_REMOVE, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DispatchMessageW, PeekMessageW, SetWindowPos, MSG, PM_REMOVE, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_VISIBLE,
 };
 
 const SIDE: i32 = 160;
@@ -65,6 +66,21 @@ fn main() -> Result<()> {
     check.count("paused, none expected", 21..=25)?;
     sharing.toggle_pause();
     check.count("resumed", 26..=30)?;
+    // The square stays inside the zone, and so does the pixel that is read if the zone moves with it.
+    sharing.hold();
+    check.count("held to move it, none expected", 31..=35)?;
+    let moved = zone.moved(monitor.bounds, (-300, 0));
+    let square = place(marker, square.moved(monitor.bounds, (-300, 0)))?;
+    check.count("square moved, still held, none expected", 1..=5)?;
+    sharing.release(moved);
+    check.count("moved, in the same window", 6..=15)?;
+    sharing.toggle_pause();
+    sharing.hold();
+    let square = place(marker, square.moved(monitor.bounds, (300, 0)))?;
+    sharing.release(zone);
+    check.count("moved while paused, none expected", 16..=20)?;
+    sharing.toggle_pause();
+    check.count("resumed after moving it", 21..=30)?;
     // Another size, and the square in another place of it.
     let smaller = Region {
         x: zone.x + 200,
@@ -167,6 +183,12 @@ fn private_megabytes() -> Result<usize> {
     let size = size_of_val(&memory) as u32;
     unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut memory).cast(), size)? };
     Ok(memory.PrivateUsage / (1024 * 1024))
+}
+
+fn place(marker: HWND, at: Region) -> Result<Region> {
+    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(marker, None, at.x, at.y, 0, 0, flags)? };
+    Ok(at)
 }
 
 fn open_marker(at: Region) -> Result<HWND> {

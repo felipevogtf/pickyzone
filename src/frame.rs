@@ -13,13 +13,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::region::Region;
 use crate::theme::{colorref, Color};
-use crate::window::{exclude_from_capture, Handler, Window};
+use crate::window::{self, exclude_from_capture, Handler, Window};
 
 const CLASS: PCWSTR = w!("PickyZoneFrame");
 
 /// Four thin windows, so the middle of the region stays free for the mouse.
 pub struct Frame {
     strips: Vec<Window<Strip>>,
+    thickness: i32,
 }
 
 impl Frame {
@@ -43,7 +44,14 @@ impl Frame {
                 Ok(strip)
             })
             .collect::<Result<_>>()?;
-        Ok(Self { strips })
+        Ok(Self { strips, thickness })
+    }
+
+    /// Around `region`, which has the size of the first one.
+    pub fn move_to(&self, region: Region) {
+        for (strip, edge) in self.strips.iter().zip(region.edges(self.thickness)) {
+            window::move_to(strip.handle(), edge);
+        }
     }
 
     pub fn set_color(&self, color: Color) {

@@ -2,7 +2,9 @@
 
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, PostQuitMessage, SetTimer, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_TIMER,
 };
@@ -25,6 +27,8 @@ pub const ARGUMENT: &str = "--session";
 
 const CLASS: &str = "PickyZoneSession";
 const PAUSE_SHORTCUT: i32 = 1;
+/// Only while the zone is being moved: its buttons never have the keyboard.
+const CANCEL_MOVE: i32 = 2;
 const FADE_TIMER: usize = 1;
 
 /// Opens the selector, or closes it. `mirror::ENDED` is `WM_APP` itself.
@@ -37,6 +41,10 @@ pub const PAUSE: u32 = WM_APP + 5;
 /// `WM_DISPLAYCHANGE` is sent, maybe in the middle of another window's message: handled from the queue instead.
 const DISPLAYS_CHANGED: u32 = WM_APP + 6;
 const SETTINGS_CHANGED: u32 = WM_APP + 7;
+/// The move button is held, and `Pill::offset` says how far it went. The `LPARAM` of these three says which pill.
+pub const MOVING: u32 = WM_APP + 8;
+pub const MOVED: u32 = WM_APP + 9;
+pub const MOVE_CANCELLED: u32 = WM_APP + 10;
 
 struct Session {
     window: HWND,
@@ -48,6 +56,8 @@ struct Session {
     frame: Option<Frame>,
     pill: Option<Pill>,
     sharing: Option<Sharing>,
+    /// Where the zone would go now, while it is being moved.
+    moving: Option<Region>,
     /// The one for the pause. `None` while it does not work.
     pause_shortcut: Option<Shortcut>,
 }
@@ -82,6 +92,7 @@ pub fn run() -> Result<()> {
             frame: None,
             pill: None,
             sharing: None,
+            moving: None,
             pause_shortcut: None,
         };
         session.open_selector()?;
@@ -171,6 +182,7 @@ impl Session {
             return;
         };
         let monitor = selector.monitor();
+        self.end_move(false);
         let first = self.sharing.is_none();
         // Asked before touching what is shared, so the call goes on.
         if can_capture(monitor.handle).is_ok_and(|can| !can) {
@@ -232,7 +244,56 @@ impl Session {
         }
     }
 
+    fn is_pill(&self, window: LPARAM) -> bool {
+        self.pill
+            .as_ref()
+            .is_some_and(|pill| pill.handle().0 as isize == window.0)
+    }
+
+    fn move_zone(&mut self) {
+        let (Some(sharing), Some(pill)) = (&mut self.sharing, &self.pill) else {
+            return;
+        };
+        if self.moving.is_none() {
+            sharing.hold();
+            if let Err(error) = unsafe {
+                RegisterHotKey(
+                    Some(self.window),
+                    CANCEL_MOVE,
+                    MOD_NOREPEAT,
+                    VK_ESCAPE.0.into(),
+                )
+            } {
+                eprintln!("Esc will not cancel the move: {error}");
+            }
+        }
+        let region = sharing
+            .region()
+            .moved(sharing.monitor().bounds, pill.offset());
+        if let Some(frame) = &self.frame {
+            frame.move_to(region);
+        }
+        self.moving = Some(region);
+    }
+
+    /// Shares the zone where it was left, or where it was before moving it.
+    fn end_move(&mut self, keep: bool) {
+        let (Some(region), Some(sharing)) = (self.moving.take(), &mut self.sharing) else {
+            return;
+        };
+        // Fails when it was not registered.
+        let _ = unsafe { UnregisterHotKey(Some(self.window), CANCEL_MOVE) };
+        if keep {
+            settings::set_last_region(region, sharing.monitor().bounds);
+            sharing.release(region);
+        } else {
+            sharing.release(sharing.region());
+        }
+        self.decorate(false);
+    }
+
     fn read_settings(&mut self) {
+        self.end_move(false);
         text::reload();
         if self.sharing.is_none() {
             return;
@@ -271,6 +332,7 @@ impl Session {
     fn displays_changed(&mut self) {
         // The monitor the selector covers may not be the same anymore.
         self.close_selector();
+        self.end_move(false);
         let Some(sharing) = &self.sharing else {
             return;
         };
@@ -288,9 +350,11 @@ impl Session {
 impl window::Handler for Session {
     fn handle(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         match message {
+            WM_HOTKEY if wparam.0 as i32 == CANCEL_MOVE => self.end_move(false),
             WM_HOTKEY | PAUSE => self.toggle_pause(),
             WAKE if self.selector.is_some() => self.close_selector(),
             WAKE => {
+                self.end_move(false);
                 if let Err(error) = self.open_selector() {
                     eprintln!("could not open the selector: {error}");
                     self.selector_gone();
@@ -298,6 +362,9 @@ impl window::Handler for Session {
             }
             CHOSEN if self.is_selector(lparam) => self.share_chosen(),
             CANCELLED if self.is_selector(lparam) => self.close_selector(),
+            MOVING if self.is_pill(lparam) => self.move_zone(),
+            MOVED if self.is_pill(lparam) => self.end_move(true),
+            MOVE_CANCELLED if self.is_pill(lparam) => self.end_move(false),
             WM_TIMER => self.selector_gone(),
             mirror::ENDED => {
                 if wparam.0 != 0 {

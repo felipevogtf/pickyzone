@@ -49,7 +49,11 @@ pub struct Duplication {
 impl Duplication {
     /// Both `region` and `monitor` are measured from the corner of the desktop.
     pub fn new(gpu: Gpu, monitor: Region, region: Region) -> Result<Self> {
-        let duplication = duplicate(&gpu)?;
+        // It may start while the screen changes its mode: `copy_next` tries again, and gives up after `RECOVERY`.
+        let duplication = duplicate(&gpu).unwrap_or_else(|error| {
+            eprintln!("could not capture the screen yet: {error}");
+            None
+        });
         let description = D3D11_TEXTURE2D_DESC {
             Width: region.width as u32,
             Height: region.height as u32,

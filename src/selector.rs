@@ -5,12 +5,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::SystemServices::MK_SHIFT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_DELETE, VK_ESCAPE, VK_LEFT, VK_NUMPAD1,
-    VK_NUMPAD3, VK_RETURN, VK_RIGHT,
+    VK_NUMPAD3, VK_RETURN, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, LoadCursorW, SetCursor, SetForegroundWindow, ShowWindow,
     IDC_ARROW, IDC_CROSS, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CLOSE,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
@@ -137,6 +137,7 @@ struct Picker {
 
 struct Drag {
     from: (i32, i32),
+    to: (i32, i32),
     /// `None` until the pointer moves.
     region: Option<Region>,
 }
@@ -380,6 +381,7 @@ impl Picker {
         if self.pressed.is_none() && !self.card.area.contains(self.inside(point)) {
             self.drag = Some(Drag {
                 from: point,
+                to: point,
                 region: None,
             });
         }
@@ -389,6 +391,7 @@ impl Picker {
     fn pointer_moved(&mut self, point: (i32, i32), shift: bool) {
         let bounds = self.monitor.bounds;
         if let Some(drag) = &mut self.drag {
+            drag.to = point;
             // A click alone draws nothing.
             if drag.region.is_none() && point == drag.from {
                 return;
@@ -488,6 +491,12 @@ impl Handler for Picker {
             }
             WM_CLOSE => self.finish(session::CANCELLED),
             _ if self.done => return false,
+            // Shift changes the zone even with the pointer still.
+            WM_KEYDOWN | WM_KEYUP if wparam.0 == usize::from(VK_SHIFT.0) => {
+                if let Some(to) = self.drag.as_ref().map(|drag| drag.to) {
+                    self.pointer_moved(to, message == WM_KEYDOWN);
+                }
+            }
             WM_KEYDOWN => self.key(VIRTUAL_KEY(wparam.0 as u16)),
             WM_MOUSEMOVE => self.pointer_moved(self.point(lparam), shift),
             WM_LBUTTONDOWN => self.press(self.point(lparam)),

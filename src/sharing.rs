@@ -25,6 +25,8 @@ pub struct Sharing {
     monitor: Monitor,
     region: Region,
     paused: bool,
+    /// While its zone is being moved.
+    held: bool,
     /// `None` only while stopping: closing it is what tells the thread to finish.
     commands: Option<Sender<Command>>,
     worker: Option<JoinHandle<()>>,
@@ -32,6 +34,8 @@ pub struct Sharing {
 
 enum Command {
     Show(Monitor, Region),
+    /// To a region of the same size and monitor, while nothing is captured.
+    Move(Region),
     Pause,
     Resume,
 }
@@ -55,6 +59,7 @@ impl Sharing {
             monitor,
             region,
             paused: false,
+            held: false,
             commands: Some(commands),
             worker: Some(worker),
         };
@@ -75,11 +80,29 @@ impl Sharing {
     /// While paused, the others keep seeing the last picture.
     pub fn toggle_pause(&mut self) {
         self.paused = !self.paused;
-        self.send(if self.paused {
-            Command::Pause
-        } else {
-            Command::Resume
-        });
+        if !self.held {
+            self.send(if self.paused {
+                Command::Pause
+            } else {
+                Command::Resume
+            });
+        }
+    }
+
+    /// The others keep seeing the last picture until `release`, so what the zone crosses on its way is not shown.
+    pub fn hold(&mut self) {
+        self.held = true;
+        self.send(Command::Pause);
+    }
+
+    /// Goes on in `region`, which has the size and the monitor of the current one. A pause stays.
+    pub fn release(&mut self, region: Region) {
+        self.held = false;
+        self.region = region;
+        self.send(Command::Move(region));
+        if !self.paused {
+            self.send(Command::Resume);
+        }
     }
 
     pub fn paused(&self) -> bool {
@@ -202,6 +225,11 @@ fn work(window: HWND, commands: &Receiver<Command>) -> Result<()> {
                     previous.close();
                 }
                 picture = Some(Picture::open(window, monitor, region)?);
+            }
+            Command::Move(region) => {
+                if let Some(picture) = &mut picture {
+                    picture.region = region;
+                }
             }
             Command::Pause => {
                 if let Some(picture) = &mut picture {
